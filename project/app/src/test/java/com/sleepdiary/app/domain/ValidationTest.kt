@@ -126,4 +126,15 @@ class ValidationTest {
         assertTrue(leaveBeforeWake.any { it.path == "leave_bed_time" && it.severity == IssueSeverity.WARNING })
         assertFalse(leaveBeforeWake.any { it.severity == IssueSeverity.ERROR })
     }
+
+    @Test
+    fun finalWakeReason_acceptsSplitColdAndStomachDiscomfort_andPreservesLegacyDiscomfort() {
+        for (reason in listOf("natural", "alarm", "noise", "cold", "stomach_discomfort", "other", "discomfort", "pain", "choking", "unclear")) {
+            val candidate = golden.copy(finalWakeReason = reason)
+            assertTrue("expected $reason to pass validation", errors(candidate).isEmpty())
+            assertTrue("expected $reason to satisfy filled()", filled(candidate))
+        }
+        assertTrue(errors(golden.copy(finalWakeReason = "stomach")).any { it.path == "final_wake_reason" })
+        assertFalse(filled(golden.copy(finalWakeReason = "stomach")))
+    }
 }

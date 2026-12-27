@@ -12,7 +12,18 @@ object EnumValues {
         "night_wanted_sleep",
         "pre_sleep;night_wanted_sleep",
     )
-    val FINAL_WAKE_REASONS = setOf("alarm", "natural", "noise", "discomfort", "pain", "choking", "other", "unclear")
+    val FINAL_WAKE_REASONS = setOf(
+        "alarm",
+        "natural",
+        "noise",
+        "cold",
+        "stomach_discomfort",
+        "discomfort",
+        "pain",
+        "choking",
+        "other",
+        "unclear",
+    )
     val WANT_SLEEP_MORE = setOf("yes", "no", "unclear")
     val KNEE_PAIN = setOf("none", "mild", "moderate", "severe")
     val LAST_NIGHT_STATUS = setOf("as_usual", "done", "skipped")

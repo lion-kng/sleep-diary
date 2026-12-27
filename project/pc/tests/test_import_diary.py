@@ -101,6 +101,56 @@ class ImporterTest(unittest.TestCase):
         with self.assertRaises(importer.ArchiveError):
             importer.validate_archive(files)
 
+    def test_v2_wake_reasons_cold_stomach_discomfort_and_legacy_discomfort_compat(self):
+        v1_files = self.base_files()
+        key = "nights/2026-12-23.json"
+        for v2_only in ("cold", "stomach_discomfort", "discomfort"):
+            bad_v1 = dict(v1_files)
+            e1 = json.loads(bad_v1[key])
+            e1["data"]["final_wake_reason"] = v2_only
+            bad_v1[key] = json.dumps(e1).encode()
+            with self.assertRaises(importer.ArchiveError):
+                importer.validate_archive(bad_v1)
+
+        v2_files = {}
+        for name, buf in v1_files.items():
+            if not name.endswith(".json"):
+                v2_files[name] = buf
+                continue
+            obj = json.loads(buf)
+            obj["schema_version"] = 2
+            if name.startswith("nights/"):
+                obj["data"].update(dict.fromkeys(importer.EXPERIENCE_FIELDS))
+            v2_files[name] = json.dumps(obj).encode()
+
+        rev = json.loads(v2_files[key])["revision"]
+        for idx, reason in enumerate(("discomfort", "cold", "stomach_discomfort"), start=1):
+            cur = dict(v2_files)
+            e2 = json.loads(cur[key])
+            e2["revision"] = rev + idx
+            e2["data"]["final_wake_reason"] = reason
+            cur[key] = json.dumps(e2).encode()
+            inp = self.new_input(f"wake_{reason}")
+            with zipfile.ZipFile(inp / f"{reason}.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+                for entry, data in cur.items():
+                    zf.writestr(entry, data)
+            counts = importer.import_sources(inp, self.output)
+            self.assertEqual({"archives": 1, "imported": 1, "quarantined": 0}, counts)
+            conn = self.db()
+            stored = conn.execute(
+                "SELECT json_extract(data_json, '$.final_wake_reason') FROM nights WHERE wake_date='2026-12-23'"
+            ).fetchone()[0]
+            self.assertEqual(reason, stored)
+            csv_text = (self.output / "sleep_diary.csv").read_bytes().decode("utf-8-sig")
+            self.assertIn(f",{reason},", csv_text)
+
+        invalid_v2 = dict(v2_files)
+        e_bad = json.loads(invalid_v2[key])
+        e_bad["data"]["final_wake_reason"] = "stomach"
+        invalid_v2[key] = json.dumps(e_bad).encode()
+        with self.assertRaises(importer.ArchiveError):
+            importer.validate_archive(invalid_v2)
+
     def test_app_generated_zip_end_to_end_counts_tombstone_csv_log_and_readonly_input(self):
         source = self.input / "from-app.zip"
         shutil.copyfile(ARTIFACT, source)

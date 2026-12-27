@@ -21,31 +21,44 @@ import java.time.LocalDate
 
 @Composable
 private fun Question(
-    title: String, options: Map<String, String>, current: String?, multi: Boolean = false,
+    title: String,
+    options: Map<String, String>,
+    current: String?,
+    multi: Boolean = false,
+    columns: Int = options.size.coerceAtLeast(1),
     change: (String?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val colCount = columns.coerceAtLeast(1)
+    val rows = options.entries.toList().chunked(colCount)
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for ((value, label) in options) {
-                val active = current?.split(';')?.contains(value) == true
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (active) colors.primary else colors.surfaceVariant,
-                    contentColor = if (active) colors.onPrimary else colors.onSurface,
-                ) {
-                    Box(Modifier.selectable(active,
-                        role = if (multi) Role.Checkbox else Role.RadioButton,
-                        onClick = { change(when {
-                            multi -> Experience.toggle(current, value, options)
-                            active -> null
-                            else -> value
-                        }) }
-                    ).heightIn(min = 48.dp).padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                        Text(label, textAlign = TextAlign.Center, fontSize = 13.sp, lineHeight = 17.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (row in rows) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for ((value, label) in row) {
+                        val active = current?.split(';')?.contains(value) == true
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) colors.primary else colors.surfaceVariant,
+                            contentColor = if (active) colors.onPrimary else colors.onSurface,
+                        ) {
+                            Box(Modifier.selectable(active,
+                                role = if (multi) Role.Checkbox else Role.RadioButton,
+                                onClick = { change(when {
+                                    multi -> Experience.toggle(current, value, options)
+                                    active -> null
+                                    else -> value
+                                }) }
+                            ).heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                                Text(label, textAlign = TextAlign.Center, fontSize = 13.sp, lineHeight = 17.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+                    repeat(colCount - row.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -80,13 +93,8 @@ fun MorningQuestions(data: NightData, edit: (NightData) -> Unit) {
     Question("醒来后恢复得怎么样？", Experience.rested, data.rested) {
         edit(data.copy(rested = it))
     }
-    val wakeChoices = when (data.finalWakeReason) {
-        "pain" -> Experience.wake + ("pain" to "疼醒")
-        "choking" -> Experience.wake + ("choking" to "憋醒")
-        "unclear" -> Experience.wake + ("unclear" to "不清楚")
-        else -> Experience.wake
-    }
-    Question("怎么醒的？", wakeChoices, data.finalWakeReason) { edit(data.copy(finalWakeReason = it)) }
+    val wakeChoices = Experience.wakeChoicesFor(data.finalWakeReason)
+    Question("怎么醒的？", wakeChoices, data.finalWakeReason, columns = 3) { edit(data.copy(finalWakeReason = it)) }
     Question("睡眠困难  ·  可多选", Experience.sleepDifficulties, data.sleepDifficulties, true) {
         edit(data.copy(sleepDifficulties = it))
     }

@@ -28,8 +28,24 @@ object Experience {
         "coffee" to "下午咖啡", "tea" to "晚上喝茶", "alcohol" to "饮酒", "snack" to "夜宵", "anxious" to "焦虑", "stress" to "压力大", "low" to "情绪低落", "excited" to "特别兴奋", "knee" to "膝盖疼", "pain" to "其他疼痛", "ill" to "生病", "medication" to "用药变化", "noise" to "噪音", "hot" to "太热", "cold" to "太冷", "away" to "换地方睡", "scroll" to "长时间刷手机", "deadline" to "熬夜赶任务"
     )
     val requirement = linkedMapOf("free" to "自然醒", "must" to "必须早起", "unclear" to "不确定")
-    val wake = linkedMapOf("natural" to "自然醒", "alarm" to "闹钟", "noise" to "被吵醒", "discomfort" to "不适", "other" to "其他")
+    val wake = linkedMapOf(
+        "natural" to "自然醒",
+        "alarm" to "闹钟",
+        "noise" to "被吵醒",
+        "cold" to "冷醒",
+        "stomach_discomfort" to "肚子不舒服",
+        "other" to "其他",
+    )
+    val legacyWake = linkedMapOf(
+        "discomfort" to "不适（旧）",
+        "pain" to "疼醒",
+        "choking" to "憋醒",
+        "unclear" to "不清楚",
+    )
     val exclusive = setOf("none", "unclear")
+
+    fun wakeChoicesFor(current: String?): Map<String, String> =
+        if (current != null && current in legacyWake) wake + (current to legacyWake.getValue(current)) else wake
 
     fun toggle(raw: String?, value: String, choices: Map<String, String>): String? {
         require(value in choices)

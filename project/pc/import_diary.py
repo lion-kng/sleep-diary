@@ -45,6 +45,7 @@ EXPERIENCE_VALUES = {
     "special_tags": {"coffee", "tea", "alcohol", "snack", "anxious", "stress", "low", "excited", "knee", "pain", "ill", "medication", "noise", "hot", "cold", "away", "scroll", "deadline"},
 }
 MUTABLE_FIELDS = [x for x in NIGHT_FIELDS if x not in {"entry_no", "wake_date", "case_a", "case_b"}]
+V2_FINAL_WAKE_REASONS = {"noise", "cold", "stomach_discomfort", "discomfort"}
 ENUMS = {
     "phase": {"baseline", "trial02", "trial03", "observe", "review"},
     "morning_requirement": {"free", "must", "unclear"},
@@ -200,7 +201,7 @@ def validate_data(data: Any, start: dt.date, version: int = 1) -> None:
     for name, allowed in ENUMS.items():
         value = data[name]
         if name == "final_wake_reason" and version == 2:
-            allowed = allowed | {"noise", "discomfort"}
+            allowed = allowed | V2_FINAL_WAKE_REASONS
         if value is not None and (not isinstance(value, str) or value not in allowed):
             raise ArchiveError(f"data.{name}: invalid enum")
     for name in TIME_FIELDS:

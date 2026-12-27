@@ -21,8 +21,9 @@ val POSTPONE_OPTIONS: List<Pair<String?, String>> = listOf(
     "busy_but_sleepy" to "已困但被可挪的事拖住", "other" to "其他", "unclear" to "不清楚",
 )
 val FINAL_WAKE_REASON_OPTIONS: List<Pair<String?, String>> = listOf(
-    null to "未填", "alarm" to "闹钟", "natural" to "自然醒", "noise" to "被吵醒", "discomfort" to "身体不适", "pain" to "疼醒",
-    "choking" to "憋醒", "other" to "其他", "unclear" to "不清楚",
+    null to "未填", "natural" to "自然醒", "alarm" to "闹钟", "noise" to "被吵醒",
+    "cold" to "冷醒", "stomach_discomfort" to "肚子不舒服", "other" to "其他",
+    "discomfort" to "不适（旧）", "pain" to "疼醒", "choking" to "憋醒", "unclear" to "不清楚",
 )
 val WANT_MORE_OPTIONS: List<Pair<String?, String>> = listOf(null to "未填", "yes" to "想", "no" to "不想", "unclear" to "不清楚")
 val KNEE_OPTIONS: List<Pair<String?, String>> = listOf(null to "未填", "none" to "无", "mild" to "轻", "moderate" to "中", "severe" to "重")

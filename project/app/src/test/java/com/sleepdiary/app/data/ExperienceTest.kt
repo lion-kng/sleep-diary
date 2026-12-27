@@ -3,6 +3,7 @@ package com.sleepdiary.app.data
 import com.sleepdiary.app.domain.*
 import com.sleepdiary.app.export.*
 import com.sleepdiary.app.reminders.*
+import com.sleepdiary.app.ui.finalWakeReasonLabel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -92,5 +93,63 @@ class ExperienceTest {
         assertTrue(repo().requestStartAttempt(day.plusDays(1)) is StartAttemptResult.Started)
         assertFalse(repo().cancelPending(pending.sessionId))
         assertTrue(repo().snapshot().phase is DiaryPhase.Sleeping)
+    }
+
+    @Test fun wakeOptionsSplitDiscomfortAndPreserveLegacyReadEchoAndRoundTrip() = runBlocking {
+        assertEquals(
+            listOf(
+                "natural" to "自然醒",
+                "alarm" to "闹钟",
+                "noise" to "被吵醒",
+                "cold" to "冷醒",
+                "stomach_discomfort" to "肚子不舒服",
+                "other" to "其他",
+            ),
+            Experience.wake.entries.map { it.key to it.value },
+        )
+        assertEquals(Experience.wake, Experience.wakeChoicesFor(null))
+        assertEquals(Experience.wake, Experience.wakeChoicesFor("cold"))
+        assertEquals(Experience.wake, Experience.wakeChoicesFor("stomach_discomfort"))
+
+        val legacyChoices = Experience.wakeChoicesFor("discomfort")
+        assertEquals(7, legacyChoices.size)
+        assertEquals("不适（旧）", legacyChoices["discomfort"])
+        assertEquals("疼醒", Experience.wakeChoicesFor("pain")["pain"])
+        assertEquals("憋醒", Experience.wakeChoicesFor("choking")["choking"])
+        assertEquals("不清楚", Experience.wakeChoicesFor("unclear")["unclear"])
+
+        assertEquals("冷醒", finalWakeReasonLabel("cold"))
+        assertEquals("肚子不舒服", finalWakeReasonLabel("stomach_discomfort"))
+        assertEquals("不适（旧）", finalWakeReasonLabel("discomfort"))
+
+        val r = repo()
+        assertTrue(r.backfill(day.minusDays(2), answers.copy(finalWakeReason = "discomfort"), true) is SaveNightResult.Saved)
+        assertTrue(r.backfill(day.minusDays(1), answers.copy(finalWakeReason = "cold"), false) is SaveNightResult.Saved)
+        assertTrue(r.backfill(day, answers.copy(finalWakeReason = "stomach_discomfort"), false) is SaveNightResult.Saved)
+
+        val bytes = BackupArchiveCodec.encode(r.buildBackup("0.7.3"))
+        val decoded = BackupArchiveCodec.decodeAndValidate(bytes) as ArchiveDecodeResult.Valid
+        assertEquals(
+            mapOf(
+                day.minusDays(2).toString() to "discomfort",
+                day.minusDays(1).toString() to "cold",
+                day.toString() to "stomach_discomfort",
+            ),
+            decoded.archive.nights.associate { it.data.wakeDate to it.data.finalWakeReason },
+        )
+        val csv = CsvProjection.projectActive(decoded.archive.nights, day.minusDays(2))
+        assertTrue(csv.contains(",discomfort,"))
+        assertTrue(csv.contains(",cold,"))
+        assertTrue(csv.contains(",stomach_discomfort,"))
+
+        val restoredRepo = DiaryRepository(InMemoryDiaryStore(), Clock.fixed(at, ZoneOffset.UTC))
+        assertTrue(restoredRepo.restoreBackup(decoded.archive, false) is RestoreResult.Restored)
+        val legacyNight = restoredRepo.snapshot().nights.first { it.data.wakeDate == day.minusDays(2).toString() }
+        assertEquals("discomfort", legacyNight.data.finalWakeReason)
+        val updated = restoredRepo.saveRecord(
+            legacyNight.data.wakeDate,
+            legacyNight.data.copy(finalWakeReason = "stomach_discomfort"),
+        ) as SaveNightResult.Saved
+        assertEquals("stomach_discomfort", updated.night.data.finalWakeReason)
     }
 }
