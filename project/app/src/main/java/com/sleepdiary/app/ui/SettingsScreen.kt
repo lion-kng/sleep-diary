@@ -2,9 +2,9 @@ package com.sleepdiary.app.ui
 
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -45,13 +45,13 @@ fun SettingsScreen(viewModel: DiaryViewModel, state: DiaryUiState, onBackup: () 
         runCatching { context.startActivity(intent) }.onFailure { viewModel.showMessage("无法打开系统通知设置") }
     }
     fun openAppDetails() {
-        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }.onFailure { viewModel.showMessage("无法打开系统应用设置") }
     }
     fun openExactAlarm() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
+        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }.onFailure { openAppDetails() }
     }
@@ -90,7 +90,7 @@ fun SettingsScreen(viewModel: DiaryViewModel, state: DiaryUiState, onBackup: () 
 
         DiaryCard {
             SectionTitle("通知权限与精确闹钟", "所有授权都由用户决定；不绕过勿扰，不申请网络/健康权限")
-            if (!state.notificationPermissionGranted) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !state.notificationPermissionGranted) {
                 Text(
                     "尚未授予通知权限（POST_NOTIFICATIONS）。拒绝或不授权不影响记录，但系统不会显示提醒。",
                     style = MaterialTheme.typography.bodyMedium,

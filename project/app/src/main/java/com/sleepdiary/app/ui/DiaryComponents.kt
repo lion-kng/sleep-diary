@@ -265,7 +265,7 @@ fun TimeOrUnclearField(
 @Composable
 fun RestlessField(value: String?, modifier: Modifier = Modifier, onChange: (String?) -> Unit) {
     val selected = value?.split(";")?.toSet().orEmpty()
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("久醒且烦躁（可多选；短醒仍困不算）", style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(

@@ -1,13 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">睡眠日记</string>
-    <string name="m05_eyebrow">M0.5 · 最小首页</string>
-    <string name="m05_tagline">先记下开始尝试和末醒。</string>
-    <string name="action_start_attempt">开始尝试睡觉</string>
-    <string name="action_wake_marked">主睡结束（末醒）</string>
-    <string name="action_export_placeholder">导出/备份（占位）</string>
-    <string name="m05_note">当前只验证工程与首页；按钮暂不写入数据。</string>
-    <string name="m05_toast_start">M0.5 占位：尚未保存记录</string>
-    <string name="m05_toast_wake">M0.5 占位：尚未保存记录</string>
-    <string name="m05_toast_export">M0.5 占位：尚未生成导出</string>
 </resources>

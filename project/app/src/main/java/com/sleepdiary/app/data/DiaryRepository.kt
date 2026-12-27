@@ -641,8 +641,16 @@ class DiaryRepository(
             if (day > clock.instant().asContractDate() || (oldStart != null && day < oldStart && !allowEarlier))
                 return@transaction SaveNightResult.Invalid(listOf(ValidationIssue("wake_date", "check date")))
             val start = minOf(oldStart ?: day, day)
-            val data = withDerived(normalizeUserTextFields(input.copy(wakeDate = day.toString())
-                .forPreviousDay(day.minusDays(1))), start)
+            val data = try {
+                withDerived(
+                    normalizeUserTextFields(input.copy(wakeDate = day.toString()).forPreviousDay(day.minusDays(1))),
+                    start,
+                )
+            } catch (e: IllegalArgumentException) {
+                return@transaction SaveNightResult.Invalid(
+                    listOf(ValidationIssue("restless", e.message ?: "Invalid restless value")),
+                )
+            }
             val errors = validateData(data, start).filter { it.severity == IssueSeverity.ERROR }
             if (errors.isNotEmpty()) return@transaction SaveNightResult.Invalid(errors)
             if (start != oldStart) moveStart(start, now)

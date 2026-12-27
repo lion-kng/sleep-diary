@@ -152,4 +152,11 @@ class ExperienceTest {
         ) as SaveNightResult.Saved
         assertEquals("stomach_discomfort", updated.night.data.finalWakeReason)
     }
+
+    @Test fun backfillInvalidRestlessReturnsInvalidInsteadOfThrowing() = runBlocking {
+        val result = repo().backfill(day, answers.copy(restless = "not_a_valid_restless"), false)
+        assertTrue(result is SaveNightResult.Invalid)
+        assertEquals("restless", (result as SaveNightResult.Invalid).issues.single().path)
+        assertTrue(store.nights.isEmpty())
+    }
 }

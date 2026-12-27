@@ -637,8 +637,14 @@ def csv_bytes(conn: sqlite3.Connection) -> bytes:
 def _quarantine_name(source: Path, quarantine: Path) -> Path:
     stem = source.name if source.is_file() else source.name + ".dir"
     candidate = quarantine / stem
-    if candidate.exists():
-        candidate = quarantine / f"{stem}.{hashlib.sha256(str(source).encode('utf-8')).hexdigest()[:8]}"
+    if not candidate.exists():
+        return candidate
+    digest = hashlib.sha256(str(source).encode("utf-8")).hexdigest()[:8]
+    candidate = quarantine / f"{stem}.{digest}"
+    counter = 1
+    while candidate.exists():
+        candidate = quarantine / f"{stem}.{digest}.{counter}"
+        counter += 1
     return candidate
 
 
@@ -692,7 +698,10 @@ def import_sources(input_path: Path, output_path: Path) -> dict[str, int]:
                 qname = quarantine_source(source, quarantine)
                 counts["quarantined"] += 1
                 log_lines.append(f"{stamp} QUARANTINED archive={source.name} copy={qname} reason=unexpected:{type(error).__name__}")
-        (output_path / "sleep_diary.csv").write_bytes(csv_bytes(conn))
+        csv_target = output_path / "sleep_diary.csv"
+        csv_tmp = output_path / "sleep_diary.csv.tmp"
+        csv_tmp.write_bytes(csv_bytes(conn))
+        csv_tmp.replace(csv_target)
         with (output_path / "import_log.txt").open("a", encoding="utf-8", newline="\n") as log:
             for line in log_lines:
                 log.write(line + "\n")

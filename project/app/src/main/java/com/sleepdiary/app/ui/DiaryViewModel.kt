@@ -22,8 +22,6 @@ import com.sleepdiary.app.data.SaveNightResult
 import com.sleepdiary.app.data.RestoreResult
 import com.sleepdiary.app.data.StartAttemptResult
 import com.sleepdiary.app.data.contractDateTimeToEpochMs
-import com.sleepdiary.app.data.local.SleepDiaryDatabase
-import com.sleepdiary.app.data.local.RoomDiaryStore
 import com.sleepdiary.app.data.local.entity.NightEntity
 import com.sleepdiary.app.domain.NightData
 import com.sleepdiary.app.domain.parseHHMM
@@ -106,6 +104,9 @@ class DiaryViewModel(
     private val _backupBusy = MutableStateFlow(false)
     val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
 
+    private val _actionBusy = MutableStateFlow(false)
+    val actionBusy: StateFlow<Boolean> = _actionBusy.asStateFlow()
+
     private val _restorePreview = MutableStateFlow<RestorePreview?>(null)
     val restorePreview: StateFlow<RestorePreview?> = _restorePreview.asStateFlow()
 
@@ -128,15 +129,29 @@ class DiaryViewModel(
 
     private fun message(text: String) { _events.tryEmit(text) }
 
-    fun refresh() {
+    private fun launchExclusiveAction(block: suspend () -> Unit) {
+        if (_actionBusy.value) return
+        _actionBusy.value = true
         viewModelScope.launch {
-            runCatching { repository.snapshot() }
-                .onSuccess { snapshot ->
-                    applySnapshot(snapshot)
-                    runCatching { reminderCoordinator.refresh() }
-                }
-                .onFailure { message("读取本地记录失败：${it.javaClass.simpleName}") }
+            try {
+                block()
+            } finally {
+                _actionBusy.value = false
+            }
         }
+    }
+
+    private suspend fun refreshSnapshotNow() {
+        runCatching { repository.snapshot() }
+            .onSuccess { snapshot ->
+                applySnapshot(snapshot)
+                refreshRemindersQuietly()
+            }
+            .onFailure { message("读取本地记录失败：${it.javaClass.simpleName}") }
+    }
+
+    fun refresh() {
+        viewModelScope.launch { refreshSnapshotNow() }
     }
 
     /** Called from Activity.onResume: permission state may have changed while away. */
@@ -174,10 +189,10 @@ class DiaryViewModel(
     }
 
     fun backfill(date: LocalDate, answers: NightData, allowEarlier: Boolean, saved: () -> Unit) {
-        viewModelScope.launch {
+        launchExclusiveAction {
             runCatching { repository.backfill(date, answers, allowEarlier) }.onSuccess {
                 when (it) {
-                    is SaveNightResult.Saved -> { refresh(); saved(); message("已补记 $date") }
+                    is SaveNightResult.Saved -> { refreshSnapshotNow(); saved(); message("已补记 $date") }
                     is SaveNightResult.Unchanged -> message("当天已有记录或删除标记，未覆盖")
                     is SaveNightResult.Invalid -> message("请检查醒来日期和填写内容")
                     else -> message("补记失败")
@@ -260,17 +275,20 @@ class DiaryViewModel(
     fun changeBedtime(answers: NightData) { bedtimeAnswers = answers }
 
     fun startAttempt() {
-        viewModelScope.launch {
+        launchExclusiveAction {
             val state = _state.value
             // A phone may stay on the home screen overnight. Use the current date at tap time.
             val now = com.sleepdiary.app.domain.contractNow()
+            val explicitDraftDate = state.draft.targetWakeDate
+                .takeIf { it.isNotBlank() && it != state.planningDate }
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             val draftTarget = when {
-                state.draft.targetWakeDate != state.planningDate -> LocalDate.parse(state.draft.targetWakeDate)
+                explicitDraftDate != null -> explicitDraftDate
                 state.night(now.toLocalDate().toString())?.let { it.deletedAtMs == null } == true -> now.toLocalDate().plusDays(1)
                 else -> com.sleepdiary.app.domain.targetWakeDateAt(now.toInstant())
             }
             when (val result = repository.requestStartAttempt(draftTarget, bedtimeAnswers)) {
-                is StartAttemptResult.Started -> { bedtimeAnswers = emptyWork(); _dialog.value = null; refresh(); message("已记下睡前时间，晚安") }
+                is StartAttemptResult.Started -> { bedtimeAnswers = emptyWork(); _dialog.value = null; refreshSnapshotNow(); message("已记下睡前时间，晚安") }
                 is StartAttemptResult.UpdateAttemptPrompt -> _dialog.value = DiaryDialog.UpdateAttempt(result.session.attemptStartedAtMs ?: 0L)
                 is StartAttemptResult.TargetOccupied -> _dialog.value = DiaryDialog.StartTargetOccupied(result.targetWakeDate)
             }
@@ -278,19 +296,19 @@ class DiaryViewModel(
     }
 
     fun confirmUpdateAttempt() {
-        viewModelScope.launch {
+        launchExclusiveAction {
             val updated = repository.confirmUpdateAttempt()
             _dialog.value = null
-            if (updated != null) { refresh(); message("开始时间已更新为现在") }
+            if (updated != null) { refreshSnapshotNow(); message("开始时间已更新为现在") }
         }
     }
 
     fun requestStartWithTarget(dateText: String) {
         val target = runCatching { LocalDate.parse(dateText) }.getOrNull()
         if (target == null) { message("日期格式应为 YYYY-MM-DD"); return }
-        viewModelScope.launch {
+        launchExclusiveAction {
             when (val result = repository.requestStartAttempt(target, bedtimeAnswers)) {
-                is StartAttemptResult.Started -> { bedtimeAnswers = emptyWork(); _dialog.value = null; refresh(); message("已按新目标日开始") }
+                is StartAttemptResult.Started -> { bedtimeAnswers = emptyWork(); _dialog.value = null; refreshSnapshotNow(); message("已按新目标日开始") }
                 is StartAttemptResult.UpdateAttemptPrompt -> _dialog.value = DiaryDialog.UpdateAttempt(result.session.attemptStartedAtMs ?: 0L)
                 is StartAttemptResult.TargetOccupied -> _dialog.value = DiaryDialog.StartTargetOccupied(result.targetWakeDate)
             }
@@ -298,9 +316,9 @@ class DiaryViewModel(
     }
 
     fun markWake() {
-        viewModelScope.launch {
+        launchExclusiveAction {
             when (val result = repository.markWake()) {
-                is MarkWakeResult.Candidate -> { _dialog.value = null; refresh() }
+                is MarkWakeResult.Candidate -> { _dialog.value = null; refreshSnapshotNow() }
                 is MarkWakeResult.UpdateCandidatePrompt ->
                     _dialog.value = DiaryDialog.UpdateWake(result.session.candidateWakeAtMs ?: 0L)
             }
@@ -308,10 +326,10 @@ class DiaryViewModel(
     }
 
     fun confirmUpdateCandidateNow() {
-        viewModelScope.launch {
+        launchExclusiveAction {
             val updated = repository.confirmUpdateCandidate()
             _dialog.value = null
-            if (updated != null) { refresh(); message("醒来时间已更新为现在") }
+            if (updated != null) { refreshSnapshotNow(); message("醒来时间已更新为现在") }
         }
     }
 
@@ -328,27 +346,27 @@ class DiaryViewModel(
         val time = parseHHMM(timeText)
         if (date == null || time == null) { message("日期或时间格式不合法"); return }
         val epoch = contractDateTimeToEpochMs(date.toString(), time.format(DateTimeFormatter.ofPattern("HH:mm")))
-        viewModelScope.launch {
+        launchExclusiveAction {
             val updated = repository.updateCandidateWakeAt(epoch)
             _dialog.value = null
-            if (updated != null) { refresh(); message("醒来时间已改为 $date $timeText") }
+            if (updated != null) { refreshSnapshotNow(); message("醒来时间已改为 $date $timeText") }
         }
     }
 
     fun cancelPending(sessionId: String) {
-        viewModelScope.launch {
+        launchExclusiveAction {
             if (repository.cancelPending(sessionId)) {
                 bedtimeAnswers = emptyWork()
-                refresh()
+                refreshSnapshotNow()
                 message("已撤销本次打卡，原有日记未变")
-            } else refresh()
+            } else refreshSnapshotNow()
         }
     }
 
     fun revertWake() {
-        viewModelScope.launch {
+        launchExclusiveAction {
             val updated = repository.revertWake()
-            if (updated != null) { _dialog.value = null; refresh(); message("已撤回醒来时间，继续睡吧") }
+            if (updated != null) { _dialog.value = null; refreshSnapshotNow(); message("已撤回醒来时间，继续睡吧") }
         }
     }
 
@@ -364,11 +382,11 @@ class DiaryViewModel(
 
     fun confirmAndSave() {
         val work = _state.value.workData
-        viewModelScope.launch {
+        launchExclusiveAction {
             when (val result = repository.confirmAndSave(workOverride = work)) {
                 is ConfirmResult.Recorded -> {
                     _dialog.value = null
-                    refresh()
+                    refreshSnapshotNow()
                     message(if (result.idempotent) "已经保存过，没有重复建记录" else "已保存，可在「记录」里修改")
                 }
                 is ConfirmResult.Collision -> _dialog.value = DiaryDialog.Collision(result.existing.revision, result.changes)
@@ -384,12 +402,12 @@ class DiaryViewModel(
         val collision = _dialog.value as? DiaryDialog.Collision ?: return
         if (selectedFields.isEmpty()) { message("请至少勾选一个要覆盖的字段"); return }
         val work = _state.value.workData
-        viewModelScope.launch {
+        launchExclusiveAction {
             when (val result = repository.confirmAndSave(
                 workOverride = work,
                 overwrite = OverwriteRequest(collision.expectedRevision, selectedFields),
             )) {
-                is ConfirmResult.Recorded -> { _dialog.value = null; refresh(); message("按要求覆盖已选字段并保存") }
+                is ConfirmResult.Recorded -> { _dialog.value = null; refreshSnapshotNow(); message("按要求覆盖已选字段并保存") }
                 is ConfirmResult.Collision -> {
                     _dialog.value = DiaryDialog.Collision(result.existing.revision, result.changes)
                     message("预览已更新，请重新核对所选字段")
@@ -403,11 +421,11 @@ class DiaryViewModel(
     }
 
     fun restoreTombstone(revision: Int) {
-        viewModelScope.launch {
+        launchExclusiveAction {
             when (val result = repository.restoreTombstone(revision)) {
-                is ConfirmResult.Recorded -> { _dialog.value = null; refresh(); message("已恢复该日期的原记录") }
+                is ConfirmResult.Recorded -> { _dialog.value = null; refreshSnapshotNow(); message("已恢复该日期的原记录") }
                 is ConfirmResult.TombstoneExists -> _dialog.value = DiaryDialog.Tombstone(result.existing.data.wakeDate, result.existing.revision)
-                else -> { _dialog.value = null; refresh(); message("无法恢复，请刷新后重试") }
+                else -> { _dialog.value = null; refreshSnapshotNow(); message("无法恢复，请刷新后重试") }
             }
         }
     }
@@ -471,10 +489,10 @@ class DiaryViewModel(
 
     fun confirmDelete() {
         val dialog = _dialog.value as? DiaryDialog.DeleteNight ?: return
-        viewModelScope.launch {
+        launchExclusiveAction {
             val deleted = repository.deleteNight(dialog.wakeDate)
             _dialog.value = null
-            refresh()
+            refreshSnapshotNow()
             message(if (deleted) "已删除 ${dialog.wakeDate}（写入墓碑，保留历史审计）" else "记录已删除或不存在")
         }
     }
@@ -646,11 +664,16 @@ class DiaryViewModel(
         fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                val database = SleepDiaryDatabase.create(context.applicationContext)
-                val repository = DiaryRepository(RoomDiaryStore(database), Clock.systemUTC())
-                val (coordinator, settingsStore) = ReminderRuntime.createCoordinator(context.applicationContext, database, repository)
-                val backupFileManager = BackupFileManager(context.applicationContext, repository, Clock.systemUTC())
-                return DiaryViewModel(context.applicationContext, repository, coordinator, settingsStore, backupFileManager) as T
+                val appContext = context.applicationContext
+                val runtime = ReminderRuntime.components(appContext)
+                val backupFileManager = BackupFileManager(appContext, runtime.repository, Clock.systemUTC())
+                return DiaryViewModel(
+                    appContext,
+                    runtime.repository,
+                    runtime.coordinator,
+                    runtime.settingsStore,
+                    backupFileManager,
+                ) as T
             }
         }
     }

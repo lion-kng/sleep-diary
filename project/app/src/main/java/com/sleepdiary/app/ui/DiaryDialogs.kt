@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.sleepdiary.app.data.DiaryDialog
 import com.sleepdiary.app.data.epochMsToContractDate
 import com.sleepdiary.app.data.epochMsToContractHHMM
+import java.time.LocalDate
 
 @Composable
 fun DiaryDialogs(viewModel: DiaryViewModel, dialog: DiaryDialog?) {
@@ -72,7 +73,10 @@ fun DiaryDialogs(viewModel: DiaryViewModel, dialog: DiaryDialog?) {
             )
         }
         is DiaryDialog.StartTargetOccupied -> {
-            var target by remember(dialog) { mutableStateOf("") }
+            val suggested = remember(dialog) {
+                runCatching { LocalDate.parse(dialog.occupiedWakeDate).plusDays(1).toString() }.getOrDefault("")
+            }
+            var target by remember(dialog) { mutableStateOf(suggested) }
             AlertDialog(
                 onDismissRequest = viewModel::dismissDialog,
                 title = { Text("目标醒来日已有记录") },
@@ -82,7 +86,11 @@ fun DiaryDialogs(viewModel: DiaryViewModel, dialog: DiaryDialog?) {
                         ValidatedDateField("新的目标醒来日", target) { target = it }
                     }
                 },
-                confirmButton = { TextButton(onClick = { viewModel.requestStartWithTarget(target) }) { Text("按新目标日开始") } },
+                confirmButton = {
+                    TextButton(enabled = target.isNotBlank(), onClick = { viewModel.requestStartWithTarget(target) }) {
+                        Text("按新目标日开始")
+                    }
+                },
                 dismissButton = { TextButton(onClick = viewModel::dismissDialog) { Text("取消") } },
             )
         }
@@ -94,10 +102,14 @@ fun DiaryDialogs(viewModel: DiaryViewModel, dialog: DiaryDialog?) {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("只改草稿／会话的暂定目标日，不改变正式 wake_date 的规则。最终醒来日期仍取候选末醒的实际合同时区日期；若仍撞键，可再调整末醒时间或取消。", style = MaterialTheme.typography.bodyMedium)
-                        DiaryTextField("新的目标醒日期", target, onChange = { target = it.orEmpty() })
+                        ValidatedDateField("新的目标醒日期", target) { target = it }
                     }
                 },
-                confirmButton = { TextButton(onClick = { viewModel.changeTarget(target) }) { Text("保存目标日") } },
+                confirmButton = {
+                    TextButton(enabled = target.isNotBlank(), onClick = { viewModel.changeTarget(target) }) {
+                        Text("保存目标日")
+                    }
+                },
                 dismissButton = { TextButton(onClick = viewModel::dismissDialog) { Text("取消") } },
             )
         }
@@ -133,7 +145,11 @@ fun DiaryDialogs(viewModel: DiaryViewModel, dialog: DiaryDialog?) {
                         ValidatedDateField("起始日期", date) { date = it }
                     }
                 },
-                confirmButton = { TextButton(onClick = { viewModel.resetDiaryStartDate(date) }) { Text("确认重设") } },
+                confirmButton = {
+                    TextButton(enabled = date.isNotBlank(), onClick = { viewModel.resetDiaryStartDate(date) }) {
+                        Text("确认重设")
+                    }
+                },
                 dismissButton = { TextButton(onClick = viewModel::dismissDialog) { Text("取消") } },
             )
         }

@@ -197,10 +197,37 @@ class ReminderSystemReceiver : BroadcastReceiver() {
 object ReminderRuntime {
     private val gate = Mutex()
 
+    data class ProcessComponents(
+        val database: SleepDiaryDatabase,
+        val repository: DiaryRepository,
+        val settingsStore: ReminderSettingsStore,
+        val coordinator: ReminderCoordinator,
+    )
+
+    @Volatile
+    private var cached: ProcessComponents? = null
+
+    fun components(context: Context): ProcessComponents =
+        cached ?: synchronized(this) {
+            cached ?: run {
+                val appContext = context.applicationContext
+                val database = SleepDiaryDatabase.getInstance(appContext)
+                val repository = DiaryRepository(RoomDiaryStore(database), Clock.systemUTC())
+                val store = ReminderSettingsStore(appContext)
+                val coordinator = ReminderCoordinator(
+                    repository = repository,
+                    settingsPort = store,
+                    alarmPort = AlarmReminderScheduler(appContext),
+                    notificationPort = AndroidReminderNotifier(appContext),
+                )
+                ProcessComponents(database, repository, store, coordinator).also { cached = it }
+            }
+        }
+
     suspend fun refresh(context: Context) {
         gate.withLock {
             withContext(Dispatchers.IO) {
-                withRuntime(context) { coordinator -> coordinator.refresh() }
+                components(context).coordinator.refresh()
             }
         }
     }
@@ -208,36 +235,8 @@ object ReminderRuntime {
     suspend fun onAlarm(context: Context, kind: ReminderKind, key: String, triggerAtMs: Long) {
         gate.withLock {
             withContext(Dispatchers.IO) {
-                withRuntime(context) { coordinator -> coordinator.onAlarm(kind, key, triggerAtMs) }
+                components(context).coordinator.onAlarm(kind, key, triggerAtMs)
             }
-        }
-    }
-
-    fun createCoordinator(
-        context: Context,
-        database: SleepDiaryDatabase,
-        repository: DiaryRepository,
-        clock: Clock = Clock.systemUTC(),
-    ): Pair<ReminderCoordinator, ReminderSettingsStore> {
-        val store = ReminderSettingsStore(context)
-        val coordinator = ReminderCoordinator(
-            repository = repository,
-            settingsPort = store,
-            alarmPort = AlarmReminderScheduler(context),
-            notificationPort = AndroidReminderNotifier(context),
-        )
-        return coordinator to store
-    }
-
-    private suspend fun withRuntime(context: Context, block: suspend (ReminderCoordinator) -> Unit) {
-        val appContext = context.applicationContext
-        val database = SleepDiaryDatabase.create(appContext)
-        try {
-            val repository = DiaryRepository(RoomDiaryStore(database), Clock.systemUTC())
-            val (coordinator, _) = createCoordinator(appContext, database, repository)
-            block(coordinator)
-        } finally {
-            database.close()
         }
     }
 }

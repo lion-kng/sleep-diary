@@ -30,7 +30,14 @@ for r in conn.execute("SELECT * FROM sleep_sessions ORDER BY rowid"):
 print("\nnights:")
 for r in conn.execute("SELECT * FROM nights ORDER BY wake_date"):
     d = dict(r)
-    keys = ("entry_no", "phase", "morning_requirement", "latest_out_of_bed", "planned_attempt_time", "first_sleepy_time", "postpone_reason", "sleep_latency_min", "night_awake_min", "restless", "final_wake_time", "final_wake_reason", "want_sleep_more", "sleepiness_0_10", "knee_pain", "last_night_status", "last_night_detail", "case_a", "case_b", "notes")
+    keys = (
+        "entry_no", "phase", "morning_requirement", "latest_out_of_bed", "planned_attempt_time",
+        "first_sleepy_time", "postpone_reason", "sleep_latency_min", "night_awake_min", "restless",
+        "final_wake_time", "final_wake_reason", "want_sleep_more", "sleepiness_0_10", "knee_pain",
+        "last_night_status", "last_night_detail", "case_a", "case_b", "notes",
+        "bedtime_sleepiness", "mental_activity", "bedtime_reason", "prior_day_sleepiness",
+        "prior_wake_date", "sleep_quality", "rested", "sleep_difficulties", "special_tags",
+    )
     if "data_json" in d:
         data = json.loads(d.pop("data_json"))
         d["data_subset"] = {k: data.get(k) for k in keys}

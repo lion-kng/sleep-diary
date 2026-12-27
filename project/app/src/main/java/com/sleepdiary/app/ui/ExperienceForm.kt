@@ -103,7 +103,7 @@ fun MorningQuestions(data: NightData, edit: (NightData) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExtraAnswers(data: NightData, edit: (NightData) -> Unit) {
-    val count = data.specialTags?.split(';')?.size ?: 0
+    val count = data.specialTags?.split(';')?.count { it.isNotBlank() } ?: 0
     ExpandCard(if (count == 0) "特殊情况与备注" else "特殊情况 · 已选 $count 项") {
         val groups = listOf("饮食" to 4, "心情" to 4, "身体" to 4, "环境" to 4, "行为" to 2)
         var offset = 0
@@ -135,12 +135,13 @@ fun FormBlock(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun BedtimeForm(viewModel: DiaryViewModel, day: LocalDate, cancel: () -> Unit) {
     val data = viewModel.bedtimeAnswers
+    val actionBusy by viewModel.actionBusy.collectAsState()
     BackHandler(onBack = cancel)
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                TextButton(onClick = cancel) { Text("‹ 返回") }
+                TextButton(onClick = cancel, enabled = !actionBusy) { Text("‹ 返回") }
                 Text("睡前感受", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("均可跳过", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -149,7 +150,11 @@ fun BedtimeForm(viewModel: DiaryViewModel, day: LocalDate, cancel: () -> Unit) {
                 ExtraAnswers(data, viewModel::changeBedtime)
                 Spacer(Modifier.height(4.dp))
             }
-            Button(onClick = viewModel::startAttempt, modifier = Modifier.padding(vertical = 10.dp).fillMaxWidth().heightIn(min = 54.dp)) {
+            Button(
+                onClick = viewModel::startAttempt,
+                enabled = !actionBusy,
+                modifier = Modifier.padding(vertical = 10.dp).fillMaxWidth().heightIn(min = 54.dp),
+            ) {
                 Text("开始睡觉  ·  记下此刻", style = MaterialTheme.typography.titleMedium)
             }
         }
@@ -183,6 +188,7 @@ fun AnswerEditor(data: NightData, edit: (NightData) -> Unit) {
 
 @Composable
 fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> Unit, open: (String) -> Unit) {
+    val actionBusy by viewModel.actionBusy.collectAsState()
     val today = contractToday()
     var date by rememberSaveable { mutableStateOf(today.minusDays(1).toString()) }
     val day = LocalDate.parse(date)
@@ -194,9 +200,12 @@ fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> 
     BackHandler(onBack = close)
     ScreenSurface {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = close) { Text("‹ 取消") }
+            TextButton(onClick = close, enabled = !actionBusy) { Text("‹ 取消") }
             Text("补记一晚", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Button(onClick = { if (earlier) confirm = true else save() }, enabled = existing == null && day <= today) {
+            Button(
+                onClick = { if (earlier) confirm = true else save() },
+                enabled = !actionBusy && existing == null && day <= today,
+            ) {
                 Text("保存")
             }
         }
@@ -211,7 +220,11 @@ fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> 
             else -> {
                 EditTimes(data) { data = it }
                 AnswerEditor(data) { data = it }
-                Button(onClick = { if (earlier) confirm = true else save() }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { if (earlier) confirm = true else save() },
+                    enabled = !actionBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text("保存补记")
                 }
             }

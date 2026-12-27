@@ -66,10 +66,22 @@ abstract class SleepDiaryDatabase : RoomDatabase() {
             }
         }
 
-        fun create(context: Context): SleepDiaryDatabase =
-            Room.databaseBuilder(context.applicationContext, SleepDiaryDatabase::class.java, DATABASE_NAME)
-                .addMigrations(upgrade)
-                .addCallback(appendOnlyCallback)
-                .build()
+        @Volatile
+        private var instance: SleepDiaryDatabase? = null
+
+        fun getInstance(context: Context): SleepDiaryDatabase =
+            instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    SleepDiaryDatabase::class.java,
+                    DATABASE_NAME,
+                )
+                    .addMigrations(upgrade)
+                    .addCallback(appendOnlyCallback)
+                    .build()
+                    .also { instance = it }
+            }
+
+        fun create(context: Context): SleepDiaryDatabase = getInstance(context)
     }
 }

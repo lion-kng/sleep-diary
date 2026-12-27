@@ -37,12 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sleepdiary.app.data.local.entity.NightEntity
 import com.sleepdiary.app.domain.estimateOnset
-import com.sleepdiary.app.domain.executionFacts
 import com.sleepdiary.app.domain.filled
-import com.sleepdiary.app.domain.firstWeekFacts
 import com.sleepdiary.app.domain.groupKnown
 import com.sleepdiary.app.domain.groupOfNight
-import com.sleepdiary.app.domain.groupDisplayLabel
 import com.sleepdiary.app.domain.isComplete
 import com.sleepdiary.app.domain.mainNetSleep
 import com.sleepdiary.app.domain.missingCompletenessFields
@@ -167,52 +164,6 @@ fun HistoryScreen(state: DiaryUiState, viewModel: DiaryViewModel, onOpen: (Strin
                 TextButton(onClick = onResetStart) { Text("日记起始日  ${state.diaryStartDate ?: "未设置"}  ›") }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FactsOverviewCard(records: List<NightData>) {
-    val facts = remember(records) { firstWeekFacts(records) }
-    val execution = remember(records) { executionFacts(records) }
-    DiaryCard(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)) {
-        SectionTitle("分组统计", "统计日记开始后的前 7 天")
-        if (facts.groups.isEmpty()) {
-            Text("第 1 周还没有可确定组别的记录。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                facts.groups.forEach { group ->
-                    FactPill("${groupDisplayLabel(group.group)}：完整 ${group.completeNights} / 共 ${group.totalNights} 夜")
-                }
-            }
-            when {
-                facts.maxCompleteNights == 0 -> Text("尚无任何组有完整夜计数。", style = MaterialTheme.typography.bodyMedium)
-                facts.isTie -> Text(
-                    "完整夜最多并列：${facts.leadingGroups.joinToString("、") { groupDisplayLabel(it) }}（各 ${facts.maxCompleteNights} 夜）。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                facts.hasUniqueGroupWithAtLeastThreeCompleteNights -> Text(
-                    "完整夜最多：${groupDisplayLabel(facts.leadingGroups.single())}（${facts.maxCompleteNights} 夜，至少 3 夜）。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                else -> Text(
-                    "完整夜最多：${groupDisplayLabel(facts.leadingGroups.single())}（${facts.maxCompleteNights} 夜；未达到 3 个完整夜）。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-        Text(
-            "实际执行 ${execution.done} 夜 · 跳过 ${execution.skipped} 夜 · 照常 ${execution.asUsual} 夜",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            "以上计数不代表疗效，也不自动选组或判定趋势。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

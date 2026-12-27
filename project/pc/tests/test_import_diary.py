@@ -379,6 +379,23 @@ class ImporterTest(unittest.TestCase):
         self.assertEqual(6, conn.execute("SELECT count(*) FROM captures").fetchone()[0])
         self.assertTrue((self.output / "diary.db").exists())
 
+    def test_repeated_quarantine_of_invalid_dir_and_zip_does_not_collide_or_abort(self):
+        bad_dir = self.input / "bad_extract"
+        bad_dir.mkdir()
+        (bad_dir / "meta.json").write_text("{not valid json", encoding="utf-8")
+        (self.input / "bad.zip").write_bytes(b"corrupt")
+        shutil.copyfile(ARTIFACT, self.input / "z_valid.zip")
+
+        for _ in range(3):
+            counts = importer.import_sources(self.input, self.output)
+            self.assertEqual({"archives": 3, "imported": 1, "quarantined": 2}, counts)
+
+        q_items = sorted(p.name for p in (self.output / "quarantine").iterdir())
+        self.assertEqual(3, sum(1 for name in q_items if name.startswith("bad_extract.dir")))
+        self.assertEqual(3, sum(1 for name in q_items if name.startswith("bad.zip")))
+        self.assertFalse((self.output / "sleep_diary.csv.tmp").exists())
+        self.assertTrue((self.output / "sleep_diary.csv").is_file())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

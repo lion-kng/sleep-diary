@@ -178,6 +178,7 @@ private fun ActionTile(bedtime: Boolean, modifier: Modifier, compact: Boolean, l
 
 @Composable
 private fun WakeForm(viewModel: DiaryViewModel, data: NightData, ms: Long, start: String?) {
+    val actionBusy by viewModel.actionBusy.collectAsState()
     FormBlock {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -185,12 +186,16 @@ private fun WakeForm(viewModel: DiaryViewModel, data: NightData, ms: Long, start
                 Text("${epochMsToContractDate(ms)} · ${start?.let { "$it 开始" } ?: "睡前时间可后补"}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = viewModel::openCandidateTimeEditor) { Text("改时间") }
+            TextButton(onClick = viewModel::openCandidateTimeEditor, enabled = !actionBusy) { Text("改时间") }
         }
         MorningQuestions(data) { value -> viewModel.updateWork { value } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = viewModel::revertWake) { Text("继续睡") }
-            Button(onClick = viewModel::confirmAndSave, modifier = Modifier.weight(1f).heightIn(min = 50.dp)) {
+            TextButton(onClick = viewModel::revertWake, enabled = !actionBusy) { Text("继续睡") }
+            Button(
+                onClick = viewModel::confirmAndSave,
+                enabled = !actionBusy,
+                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+            ) {
                 Text("保存这一晚", style = MaterialTheme.typography.titleMedium)
             }
         }
@@ -222,8 +227,12 @@ fun NightRow(data: NightData, onClick: () -> Unit) {
             data.finalWakeReason?.let { finalWakeReasonLabel(it) })
         if (bedtime.isNotEmpty()) Text("睡前   " + bedtime.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
         if (morning.isNotEmpty()) Text("醒来   " + morning.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-        if (!data.specialTags.isNullOrBlank()) Text(data.specialTags.split(';').mapNotNull { Experience.specialTags[it] }.joinToString("  ·  "),
-            style = MaterialTheme.typography.bodySmall, color = colors.primary)
+        val tagsText = data.specialTags
+            ?.split(';')
+            ?.mapNotNull { Experience.specialTags[it] }
+            ?.joinToString("  ·  ")
+            .orEmpty()
+        if (tagsText.isNotEmpty()) Text(tagsText, style = MaterialTheme.typography.bodySmall, color = colors.primary)
     }
 }
 
