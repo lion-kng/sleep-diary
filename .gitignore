@@ -1,0 +1,60 @@
+# ==========================================
+# SleepDiary 根目录 .gitignore（隐私与构建安全）
+# 说明：保留 project/samples/ 与 project/app/src/test/resources/golden/ 中的合成测试样例
+# ==========================================
+
+# 本地备份目录（含真机个人睡眠日记数据库备份与历史 APK）
+备份_*/
+
+# 真机日志与截图目录
+project/logs/
+*.log
+
+# 数据库文件（禁止提交任何真实数据库）
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Android 安装包与签名密钥
+*.apk
+*.aab
+*.jks
+*.keystore
+*.pem
+*.p12
+*.pfx
+
+# 本机配置与环境密钥
+project/local.properties
+local.properties
+.env
+.env.*
+
+# Gradle / Kotlin / Android 构建产物与缓存
+project/.gradle/
+project/.kotlin/
+project/build/
+project/app/build/
+.gradle/
+.kotlin/
+.externalNativeBuild/
+.cxx/
+project/captures/
+
+# IDE / 编辑器配置
+.idea/
+*.iml
+
+# Python 缓存与单测临时目录
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+project/pc/.test-tmp/
+
+# 操作系统元数据文件
+Thumbs.db
+desktop.ini
+.DS_Store

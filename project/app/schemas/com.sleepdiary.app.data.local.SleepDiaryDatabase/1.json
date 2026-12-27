@@ -1,0 +1,510 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "aa2e8fe17f61045572a79ab5d13ddf48",
+    "entities": [
+      {
+        "tableName": "nights",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`session_id` TEXT, `revision` INTEGER NOT NULL, `deleted_at` INTEGER, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `entry_no` INTEGER NOT NULL, `wake_date` TEXT NOT NULL, `phase` TEXT, `morning_requirement` TEXT, `latest_out_of_bed` TEXT, `planned_attempt_time` TEXT, `first_sleepy_time` TEXT, `postpone_reason` TEXT, `postpone_detail` TEXT, `work_stop_time` TEXT, `phone_stop_time` TEXT, `bed_time` TEXT, `attempt_start_time` TEXT, `sleep_latency_min` INTEGER, `night_awake_min` INTEGER, `restless` TEXT, `final_wake_time` TEXT, `final_wake_reason` TEXT, `final_wake_reason_other` TEXT, `want_sleep_more` TEXT, `leave_bed_time` TEXT, `morning_resleep_min` INTEGER, `sleepiness_0_10` INTEGER, `knee_pain` TEXT, `med_change` TEXT, `last_night_status` TEXT, `last_night_detail` TEXT, `case_a` TEXT NOT NULL, `case_b` TEXT NOT NULL, `caffeine_last_time` TEXT, `daylight_first_time` TEXT, `notes` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "sessionId",
+            "columnName": "session_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedAtMs",
+            "columnName": "deleted_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "data.entryNo",
+            "columnName": "entry_no",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "data.wakeDate",
+            "columnName": "wake_date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "data.phase",
+            "columnName": "phase",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.morningRequirement",
+            "columnName": "morning_requirement",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.latestOutOfBed",
+            "columnName": "latest_out_of_bed",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.plannedAttemptTime",
+            "columnName": "planned_attempt_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.firstSleepyTime",
+            "columnName": "first_sleepy_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.postponeReason",
+            "columnName": "postpone_reason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.postponeDetail",
+            "columnName": "postpone_detail",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.workStopTime",
+            "columnName": "work_stop_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.phoneStopTime",
+            "columnName": "phone_stop_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.bedTime",
+            "columnName": "bed_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.attemptStartTime",
+            "columnName": "attempt_start_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.sleepLatencyMin",
+            "columnName": "sleep_latency_min",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "data.nightAwakeMin",
+            "columnName": "night_awake_min",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "data.restless",
+            "columnName": "restless",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.finalWakeTime",
+            "columnName": "final_wake_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.finalWakeReason",
+            "columnName": "final_wake_reason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.finalWakeReasonOther",
+            "columnName": "final_wake_reason_other",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.wantSleepMore",
+            "columnName": "want_sleep_more",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.leaveBedTime",
+            "columnName": "leave_bed_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.morningResleepMin",
+            "columnName": "morning_resleep_min",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "data.sleepiness0To10",
+            "columnName": "sleepiness_0_10",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "data.kneePain",
+            "columnName": "knee_pain",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.medChange",
+            "columnName": "med_change",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.lastNightStatus",
+            "columnName": "last_night_status",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.lastNightDetail",
+            "columnName": "last_night_detail",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.caseA",
+            "columnName": "case_a",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "data.caseB",
+            "columnName": "case_b",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "data.caffeineLastTime",
+            "columnName": "caffeine_last_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.daylightFirstTime",
+            "columnName": "daylight_first_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "data.notes",
+            "columnName": "notes",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_nights_wake_date",
+            "unique": true,
+            "columnNames": [
+              "wake_date"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_nights_wake_date` ON `${TABLE_NAME}` (`wake_date`)"
+          },
+          {
+            "name": "index_nights_session_id",
+            "unique": false,
+            "columnNames": [
+              "session_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_nights_session_id` ON `${TABLE_NAME}` (`session_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "captures",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `session_id` TEXT NOT NULL, `kind` TEXT NOT NULL, `occurred_at` TEXT NOT NULL, `occurred_epoch_ms` INTEGER NOT NULL, `offset_minutes` INTEGER NOT NULL, `zone_id` TEXT NOT NULL, `local_wall` TEXT NOT NULL, `recorded_at` TEXT NOT NULL, `ref_capture_id` TEXT, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "session_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "occurredAt",
+            "columnName": "occurred_at",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "occurredEpochMs",
+            "columnName": "occurred_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "offsetMinutes",
+            "columnName": "offset_minutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "zoneId",
+            "columnName": "zone_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localWall",
+            "columnName": "local_wall",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recordedAt",
+            "columnName": "recorded_at",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "refCaptureId",
+            "columnName": "ref_capture_id",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_captures_session_id",
+            "unique": false,
+            "columnNames": [
+              "session_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_captures_session_id` ON `${TABLE_NAME}` (`session_id`)"
+          },
+          {
+            "name": "index_captures_ref_id",
+            "unique": false,
+            "columnNames": [
+              "ref_capture_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_captures_ref_id` ON `${TABLE_NAME}` (`ref_capture_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "night_drafts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`target_wake_date` TEXT NOT NULL, `phase` TEXT, `morning_requirement` TEXT, `latest_out_of_bed` TEXT, `planned_attempt_time` TEXT, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`target_wake_date`))",
+        "fields": [
+          {
+            "fieldPath": "targetWakeDate",
+            "columnName": "target_wake_date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "phase",
+            "columnName": "phase",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "morningRequirement",
+            "columnName": "morning_requirement",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "latestOutOfBed",
+            "columnName": "latest_out_of_bed",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "plannedAttemptTime",
+            "columnName": "planned_attempt_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "target_wake_date"
+          ]
+        }
+      },
+      {
+        "tableName": "sleep_sessions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`session_id` TEXT NOT NULL, `attempt_started_at` INTEGER, `target_wake_date` TEXT NOT NULL, `draft_target_wake_date` TEXT, `candidate_wake_at` INTEGER, `state` TEXT NOT NULL, `work_fields_json` TEXT, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`session_id`))",
+        "fields": [
+          {
+            "fieldPath": "sessionId",
+            "columnName": "session_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptStartedAtMs",
+            "columnName": "attempt_started_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "targetWakeDate",
+            "columnName": "target_wake_date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "draftTargetWakeDate",
+            "columnName": "draft_target_wake_date",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidateWakeAtMs",
+            "columnName": "candidate_wake_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workFieldsJson",
+            "columnName": "work_fields_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "session_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_sessions_target_wake_date",
+            "unique": false,
+            "columnNames": [
+              "target_wake_date"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_sessions_target_wake_date` ON `${TABLE_NAME}` (`target_wake_date`)"
+          }
+        ]
+      },
+      {
+        "tableName": "app_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `schema_version` INTEGER NOT NULL, `meta_revision` INTEGER NOT NULL, `diary_start_date` TEXT, `timezone` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "schemaVersion",
+            "columnName": "schema_version",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "metaRevision",
+            "columnName": "meta_revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "diaryStartDate",
+            "columnName": "diary_start_date",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "timezone",
+            "columnName": "timezone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'aa2e8fe17f61045572a79ab5d13ddf48')"
+    ]
+  }
+}
