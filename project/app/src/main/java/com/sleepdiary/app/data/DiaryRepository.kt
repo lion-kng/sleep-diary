@@ -69,7 +69,7 @@ data class DiarySnapshot(
 sealed interface StartAttemptResult {
     data class Started(val session: SleepSessionEntity) : StartAttemptResult
     data class UpdateAttemptPrompt(val session: SleepSessionEntity) : StartAttemptResult
-    data class TargetOccupied(val targetWakeDate: String, val tombstone: Boolean) : StartAttemptResult
+    data class TargetOccupied(val targetWakeDate: String, val tombstone: Boolean = false) : StartAttemptResult
 }
 
 sealed interface MarkWakeResult {
@@ -95,7 +95,6 @@ sealed interface ConfirmResult {
         val candidateData: NightData,
         val changes: List<NightFieldChange>,
     ) : ConfirmResult
-    data class TombstoneExists(val existing: NightEntity, val candidateData: NightData) : ConfirmResult
     data class EntryBeforeStart(val wakeDate: LocalDate, val diaryStartDate: LocalDate) : ConfirmResult
     data class Invalid(val issues: List<ValidationIssue>) : ConfirmResult
     data object NoCandidate : ConfirmResult
@@ -263,8 +262,8 @@ class DiaryRepository(
                 return@transaction StartAttemptResult.UpdateAttemptPrompt(latest)
             }
             val existing = findNight(target.toString())
-            if (existing != null) {
-                return@transaction StartAttemptResult.TargetOccupied(target.toString(), existing.deletedAtMs != null)
+            if (existing != null && existing.deletedAtMs == null) {
+                return@transaction StartAttemptResult.TargetOccupied(target.toString(), false)
             }
             val sessionId = UUID.randomUUID().toString()
             val draft = getDraft(target.toString())
@@ -413,7 +412,8 @@ class DiaryRepository(
      * Only explicit confirm creates formal data. If the actual wake_date collides with an existing
      * active record, no write happens and a changed-field preview is returned. If the caller passes
      * [overwrite], only the selected mutable field keys from the candidate are applied; no implicit
-     * field-by-field merge exists. Tombstones always require restoreTombstone instead.
+     * field-by-field merge exists. If the actual wake_date only has a soft-delete tombstone, the
+     * row is revived in place with revision + 1 and deleted_at cleared.
      */
     suspend fun confirmAndSave(
         workOverride: NightData? = null,
@@ -424,7 +424,7 @@ class DiaryRepository(
             val latest = latestSession() ?: return@transaction ConfirmResult.NoCandidate
             if (latest.state == SessionStates.RECORDED) {
                 val night = findNightBySessionId(latest.sessionId)
-                return@transaction if (night != null) {
+                return@transaction if (night != null && night.deletedAtMs == null) {
                     ConfirmResult.Recorded(night, idempotent = true)
                 } else {
                     ConfirmResult.NoCandidate
@@ -460,7 +460,27 @@ class DiaryRepository(
             val ref = activeWakeMarkedReference(session.sessionId)
             if (existing != null) {
                 if (existing.deletedAtMs != null) {
-                    return@transaction ConfirmResult.TombstoneExists(existing, normalizedCandidate)
+                    if (meta?.diaryStartDate == null) {
+                        val base = meta ?: MetaEntity(metaRevision = 0, diaryStartDate = null, createdAtMs = nowMs, updatedAtMs = nowMs)
+                        saveMeta(
+                            base.copy(
+                                diaryStartDate = wakeDateText,
+                                metaRevision = base.metaRevision + 1,
+                                updatedAtMs = nowMs,
+                            ),
+                        )
+                    }
+                    val revived = existing.copy(
+                        data = normalizedCandidate,
+                        sessionId = session.sessionId,
+                        revision = existing.revision + 1,
+                        deletedAtMs = null,
+                        updatedAtMs = maxOf(nowMs, existing.createdAtMs),
+                    )
+                    updateNight(revived)
+                    markRecorded(session, ref, nowMs)
+                    if (draft != null) deleteDraft(draft.targetWakeDate)
+                    return@transaction ConfirmResult.Recorded(revived, idempotent = false)
                 }
                 val changes = diffMutableFields(existing.data, normalizedCandidate)
                 if (overwrite == null) {
@@ -520,45 +540,6 @@ class DiaryRepository(
             markRecorded(session, ref, nowMs)
             if (draft != null) deleteDraft(draft.targetWakeDate)
             ConfirmResult.Recorded(inserted, idempotent = false)
-        }
-    }
-
-    /** Explicit user resurrection of a same-date tombstone: keeps its stored data, undeletes. */
-    suspend fun restoreTombstone(expectedRevision: Int): ConfirmResult = mutex.withLock {
-        val nowMs = clock.millis()
-        store.transaction {
-            val latest = latestSession() ?: return@transaction ConfirmResult.NoCandidate
-            if (latest.state == SessionStates.RECORDED) {
-                val existingIdempotent = findNightBySessionId(latest.sessionId)
-                if (existingIdempotent != null) return@transaction ConfirmResult.Recorded(existingIdempotent, true)
-            }
-            if (latest.state != SessionStates.CANDIDATE_WAKE) return@transaction ConfirmResult.NoCandidate
-            val candidateAt = latest.candidateWakeAtMs ?: return@transaction ConfirmResult.NoCandidate
-            val wakeDate = Instant.ofEpochMilli(candidateAt).atZone(zone).toLocalDate().toString()
-            val existing = findNight(wakeDate) ?: return@transaction ConfirmResult.NoCandidate
-            if (existing.deletedAtMs == null) return@transaction ConfirmResult.NoCandidate
-            if (existing.revision != expectedRevision) {
-                return@transaction ConfirmResult.TombstoneExists(existing, buildCandidateData(latest, null, LocalDate.parse(wakeDate)))
-            }
-            val restored = existing.copy(
-                sessionId = latest.sessionId,
-                deletedAtMs = null,
-                revision = existing.revision + 1,
-                updatedAtMs = nowMs,
-            )
-            updateNight(restored)
-            val ref = activeWakeMarkedReference(latest.sessionId)
-            saveSession(
-                latest.copy(
-                    state = SessionStates.RECORDED,
-                    workFieldsJson = null,
-                    draftTargetWakeDate = null,
-                    updatedAtMs = nowMs,
-                ),
-            )
-            appendCapture(newCapture(latest.sessionId, "wake_confirmed", ref, nowMs))
-            latest.draftTargetWakeDate?.let { deleteDraft(it) }
-            ConfirmResult.Recorded(restored, idempotent = false)
         }
     }
 
@@ -631,13 +612,13 @@ class DiaryRepository(
             return changed
     }
 
-    /** Backfill has no invented captures or times and never replaces an existing date. */
+    /** Backfill has no invented captures or times and never replaces an active night; tombstones are revived with revision + 1. */
     suspend fun backfill(day: LocalDate, input: NightData, allowEarlier: Boolean): SaveNightResult = mutex.withLock {
         store.transaction {
             val now = clock.millis()
             val oldStart = getMeta()?.diaryStartDate?.let(LocalDate::parse)
             val existing = findNight(day.toString())
-            if (existing != null) return@transaction SaveNightResult.Unchanged(existing)
+            if (existing != null && existing.deletedAtMs == null) return@transaction SaveNightResult.Unchanged(existing)
             if (day > clock.instant().asContractDate() || (oldStart != null && day < oldStart && !allowEarlier))
                 return@transaction SaveNightResult.Invalid(listOf(ValidationIssue("wake_date", "check date")))
             val start = minOf(oldStart ?: day, day)
@@ -654,8 +635,21 @@ class DiaryRepository(
             val errors = validateData(data, start).filter { it.severity == IssueSeverity.ERROR }
             if (errors.isNotEmpty()) return@transaction SaveNightResult.Invalid(errors)
             if (start != oldStart) moveStart(start, now)
-            val night = NightEntity(data, null, 1, null, now, now)
-            SaveNightResult.Saved(night.copy(id = insertNight(night)))
+            val latestExisting = if (existing != null) findNight(day.toString()) else null
+            if (latestExisting != null) {
+                val revived = latestExisting.copy(
+                    data = data,
+                    sessionId = null,
+                    revision = latestExisting.revision + 1,
+                    deletedAtMs = null,
+                    updatedAtMs = maxOf(now, latestExisting.createdAtMs),
+                )
+                updateNight(revived)
+                SaveNightResult.Saved(revived)
+            } else {
+                val night = NightEntity(data, null, 1, null, now, now)
+                SaveNightResult.Saved(night.copy(id = insertNight(night)))
+            }
         }
     }
 
@@ -790,7 +784,8 @@ class DiaryRepository(
                 insertNight(
                     NightEntity(
                         data = envelope.data,
-                        sessionId = envelope.captures.firstOrNull()?.sessionId,
+                        sessionId = envelope.captures.lastOrNull { it.kind == "wake_confirmed" }?.sessionId
+                            ?: envelope.captures.lastOrNull()?.sessionId,
                         revision = envelope.revision,
                         deletedAtMs = deletedMs,
                         createdAtMs = OffsetDateTime.parse(envelope.createdAt).toInstant().toEpochMilli(),

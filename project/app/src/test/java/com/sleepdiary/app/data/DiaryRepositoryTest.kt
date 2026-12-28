@@ -298,7 +298,7 @@ class DiaryRepositoryTest {
     }
 
     @Test
-    fun tombstone_isNeverAutoOverwritten_andExplicitRestoreKeepsStoredData() = runBlocking {
+    fun tombstone_canBeRevivedByConfirmAndSave_withMonotonicRevisionAndNewData() = runBlocking {
         clock.set("2026-12-24T08:30:00+08:00")
         repo.markWake()
         repo.saveCandidateWork(emptyWorkData().copy(notes = "已删除的旧记录"))
@@ -315,27 +315,69 @@ class DiaryRepositoryTest {
         assertTrue(repo.snapshot().phase is DiaryPhase.Idle)
 
         clock.set("2026-12-24T10:00:00+08:00")
-        repo.markWake() as MarkWakeResult.Candidate
-        repo.saveCandidateWork(emptyWorkData().copy(notes = "新候选不能自动改旧数据"))
-        val conflict = repo.confirmAndSave() as ConfirmResult.TombstoneExists
-        assertEquals(2, conflict.existing.revision)
-        assertEquals("已删除的旧记录", conflict.existing.data.notes)
-        assertEquals("新候选不能自动改旧数据", conflict.candidateData.notes)
-        assertNotNull(store.nights.getValue("2026-12-24").deletedAtMs)
-        assertEquals(2, store.nights.getValue("2026-12-24").revision)
-
-        val restored = repo.restoreTombstone(2) as ConfirmResult.Recorded
-        assertFalse(restored.idempotent)
-        assertEquals(3, restored.night.revision)
-        assertNull(restored.night.deletedAtMs)
-        assertEquals("已删除的旧记录", restored.night.data.notes) // explicit restore, not candidate merge
-        assertEquals(clock.millis(), restored.night.updatedAtMs)
-        assertEquals(original.createdAtMs, restored.night.createdAtMs)
-        assertEquals("2026-12-24", restored.night.data.wakeDate)
-        assertEquals(1, restored.night.data.entryNo)
+        val newSession = (repo.markWake() as MarkWakeResult.Candidate).session
+        repo.saveCandidateWork(emptyWorkData().copy(notes = "重新记录的新内容"))
+        val revived = repo.confirmAndSave() as ConfirmResult.Recorded
+        assertFalse(revived.idempotent)
+        assertEquals(3, revived.night.revision)
+        assertNull(revived.night.deletedAtMs)
+        assertEquals("重新记录的新内容", revived.night.data.notes)
+        assertEquals(clock.millis(), revived.night.updatedAtMs)
+        assertEquals(original.createdAtMs, revived.night.createdAtMs)
+        assertEquals(original.id, revived.night.id)
+        assertEquals(newSession.sessionId, revived.night.sessionId)
+        assertEquals("2026-12-24", revived.night.data.wakeDate)
+        assertEquals(1, revived.night.data.entryNo)
         assertEquals(SessionStates.RECORDED, store.latestSession()!!.state)
         assertEquals("wake_confirmed", store.captures.last().kind)
         assertTrue(repo.snapshot().phase is DiaryPhase.Recorded)
+        assertEquals(listOf("2026-12-24"), repo.snapshot().nights.filter { it.deletedAtMs == null }.map { it.data.wakeDate })
+        assertCapturesValid()
+    }
+
+    @Test
+    fun deleteSameDay_thenStartAttemptAndConfirmSave_revivesTombstoneWithMonotonicRevision() = runBlocking {
+        clock.set("2026-12-28T07:30:00+08:00")
+        repo.markWake()
+        repo.saveCandidateWork(emptyWorkData().copy(notes = "旧记录", sleepQuality = "poor"))
+        val original = (repo.confirmAndSave() as ConfirmResult.Recorded).night
+        assertEquals("2026-12-28", original.data.wakeDate)
+        assertEquals(1, original.revision)
+
+        clock.set("2026-12-28T08:00:00+08:00")
+        assertTrue(repo.deleteNight("2026-12-28"))
+        assertTrue(repo.snapshot().nights.none { it.deletedAtMs == null && it.data.wakeDate == "2026-12-28" })
+        assertTrue(repo.snapshot().phase is DiaryPhase.Idle)
+
+        // Before noon on 2026-12-28, targetWakeDateAt is 2026-12-28 (tombstone only): startAttempt must succeed.
+        clock.set("2026-12-28T09:00:00+08:00")
+        repo.saveDraft("2026-12-28", "observe", "free", null, "09:00")
+        val started = repo.requestStartAttempt(
+            answers = emptyWorkData().copy(bedtimeSleepiness = "sleepy", notes = "重新开始睡"),
+        ) as StartAttemptResult.Started
+        assertEquals("2026-12-28", started.session.targetWakeDate)
+        assertEquals(DiaryPhase.Sleeping::class, repo.snapshot().phase::class)
+
+        clock.set("2026-12-28T11:15:00+08:00")
+        repo.markWake() as MarkWakeResult.Candidate
+        val work = repo.snapshot().workData!!
+        repo.saveCandidateWork(work.copy(sleepQuality = "good", rested = "fresh", notes = "删除后重记"))
+        val revived = repo.confirmAndSave() as ConfirmResult.Recorded
+        assertFalse(revived.idempotent)
+        assertEquals("2026-12-28", revived.night.data.wakeDate)
+        assertEquals(3, revived.night.revision)
+        assertNull(revived.night.deletedAtMs)
+        assertEquals(original.id, revived.night.id)
+        assertEquals(original.createdAtMs, revived.night.createdAtMs)
+        assertEquals(started.session.sessionId, revived.night.sessionId)
+        assertEquals("09:00", revived.night.data.attemptStartTime)
+        assertEquals("11:15", revived.night.data.finalWakeTime)
+        assertEquals("sleepy", revived.night.data.bedtimeSleepiness)
+        assertEquals("good", revived.night.data.sleepQuality)
+        assertEquals("删除后重记", revived.night.data.notes)
+        assertEquals(0, store.drafts.size)
+        assertEquals(1, store.nights.size)
+        assertEquals(listOf("2026-12-28"), repo.snapshot().nights.filter { it.deletedAtMs == null }.map { it.data.wakeDate })
         assertCapturesValid()
     }
 
@@ -428,7 +470,7 @@ class DiaryRepositoryTest {
         repo.markWake()
         val night = (repo.confirmAndSave() as ConfirmResult.Recorded).night
         assertEquals("2026-12-24", night.data.wakeDate)
-        // Before noon on Dec-24 target would be Dec-24 which already has a record (including tombstone).
+        // Before noon on Dec-24 target would be Dec-24 which already has an active record.
         clock.set("2026-12-24T10:00:00+08:00")
         val blocked = repo.requestStartAttempt() as StartAttemptResult.TargetOccupied
         assertEquals("2026-12-24", blocked.targetWakeDate)

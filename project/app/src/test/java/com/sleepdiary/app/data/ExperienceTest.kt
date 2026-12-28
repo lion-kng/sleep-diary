@@ -159,4 +159,35 @@ class ExperienceTest {
         assertEquals("restless", (result as SaveNightResult.Invalid).issues.single().path)
         assertTrue(store.nights.isEmpty())
     }
+
+    @Test fun backfillRevivesTombstoneWithMonotonicRevision_whileActiveNightRemainsProtected() = runBlocking {
+        val first = repo(0).backfill(day, answers.copy(notes = "初版补记"), false) as SaveNightResult.Saved
+        assertEquals(1, first.night.revision)
+        // Active night is still protected from silent overwrite.
+        assertTrue(repo(60).backfill(day, answers.copy(notes = "不应覆盖有效记录"), false) is SaveNightResult.Unchanged)
+
+        assertTrue(repo(120).deleteNight(day.toString()))
+        val tomb = store.nights.getValue(day.toString())
+        assertEquals(2, tomb.revision)
+        assertNotNull(tomb.deletedAtMs)
+
+        val revived = repo(180).backfill(day, answers.copy(sleepQuality = "great", notes = "删除后重新补记"), false) as SaveNightResult.Saved
+        assertEquals(3, revived.night.revision)
+        assertNull(revived.night.deletedAtMs)
+        assertNull(revived.night.sessionId)
+        assertEquals(first.night.id, revived.night.id)
+        assertEquals(first.night.createdAtMs, revived.night.createdAtMs)
+        assertEquals("great", revived.night.data.sleepQuality)
+        assertEquals("删除后重新补记", revived.night.data.notes)
+        assertEquals("2026-12-23", revived.night.data.priorWakeDate)
+        assertEquals(1, store.nights.size)
+        assertTrue(store.captures.isEmpty())
+
+        val bytes = BackupArchiveCodec.encode(repo(240).buildBackup("0.7.4"))
+        val decoded = BackupArchiveCodec.decodeAndValidate(bytes) as ArchiveDecodeResult.Valid
+        val exported = decoded.archive.nights.single()
+        assertEquals(3, exported.revision)
+        assertNull(exported.deletedAt)
+        assertEquals("删除后重新补记", exported.data.notes)
+    }
 }

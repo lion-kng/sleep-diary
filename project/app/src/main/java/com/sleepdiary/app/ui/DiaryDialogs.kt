@@ -82,7 +82,7 @@ fun DiaryDialogs(viewModel: DiaryViewModel, dialog: DiaryDialog?) {
                 title = { Text("目标醒来日已有记录") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${dialog.occupiedWakeDate} 已有记录或删除标记。可以去「记录」里修改，或另选醒来日期。", style = MaterialTheme.typography.bodyMedium)
+                        Text("${dialog.occupiedWakeDate} 已有记录。可以去「记录」里修改，或另选醒来日期。", style = MaterialTheme.typography.bodyMedium)
                         ValidatedDateField("新的目标醒来日", target) { target = it }
                     }
                 },
@@ -114,15 +114,6 @@ fun DiaryDialogs(viewModel: DiaryViewModel, dialog: DiaryDialog?) {
             )
         }
         is DiaryDialog.Collision -> CollisionDialog(viewModel, dialog)
-        is DiaryDialog.Tombstone -> AlertDialog(
-            onDismissRequest = viewModel::dismissDialog,
-            title = { Text("该日期有条已删除记录") },
-            text = {
-                Text("${dialog.wakeDate} 的墓碑当前为修订 ${dialog.revision}。显式恢复会保留当时存储的记录内容，不会用当前候选自动覆盖；如只想留下当前候选内容，请先在历史中确认或取消。")
-            },
-            confirmButton = { TextButton(onClick = { viewModel.restoreTombstone(dialog.revision) }) { Text("恢复该日期记录") } },
-            dismissButton = { TextButton(onClick = viewModel::dismissDialog) { Text("取消") } },
-        )
         is DiaryDialog.DeleteNight -> AlertDialog(
             onDismissRequest = viewModel::dismissDialog,
             title = { Text("删除这条夜间记录？") },

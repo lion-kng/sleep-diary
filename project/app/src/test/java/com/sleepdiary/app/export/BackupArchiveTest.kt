@@ -300,5 +300,14 @@ class BackupArchiveTest {
         assertEquals(4, exported.revision)
         assertEquals(6, exported.captures.size) // 5 original-session captures + 1 newly confirming session
         assertEquals(setOf(priorSession, newSession), exported.captures.map { it.sessionId }.toSet())
+
+        // Restoring and re-exporting must preserve both the original and reviving sessions' captures.
+        val restoredStore = InMemoryDiaryStore()
+        val restoredRepo = DiaryRepository(restoredStore)
+        restoredRepo.restoreBackup(backup, false)
+        assertEquals(newSession, restoredStore.nights.getValue("2026-12-23").sessionId)
+        val reExported = restoredRepo.buildBackup("dev-test").nights.single { it.data.wakeDate == "2026-12-23" }
+        assertEquals(6, reExported.captures.size)
+        assertEquals(setOf(priorSession, newSession), reExported.captures.map { it.sessionId }.toSet())
     }
 }

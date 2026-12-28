@@ -580,8 +580,13 @@ def simulate_import(conn: sqlite3.Connection, checked: dict[str, Any]) -> dict[s
 
 
 def _insert_capture(conn: sqlite3.Connection, cap: dict[str, Any], wake_date: str | None) -> None:
+    sql = (
+        "INSERT OR IGNORE INTO captures(id,night_wake_date,session_id,kind,occurred_at,occurred_epoch_ms,offset_minutes,zone_id,local_wall,recorded_at,ref_capture_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+        if wake_date is None
+        else "INSERT OR REPLACE INTO captures(id,night_wake_date,session_id,kind,occurred_at,occurred_epoch_ms,offset_minutes,zone_id,local_wall,recorded_at,ref_capture_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    )
     conn.execute(
-        "INSERT OR REPLACE INTO captures(id,night_wake_date,session_id,kind,occurred_at,occurred_epoch_ms,offset_minutes,zone_id,local_wall,recorded_at,ref_capture_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        sql,
         (cap["id"], wake_date, cap["session_id"], cap["kind"], cap["occurred_at"], cap["occurred_epoch_ms"], cap["offset_minutes"], cap["zone_id"], cap["local_wall"], cap["recorded_at"], cap["ref_capture_id"]),
     )
 

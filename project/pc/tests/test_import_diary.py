@@ -316,6 +316,148 @@ class ImporterTest(unittest.TestCase):
         self.assertIn("2026-12-24", csv)
         self.assertEqual(2, len([line for line in csv.split("\r\n") if line]) - 1)
 
+    def test_v2_tombstone_then_revived_record_updates_cleanly_without_quarantine(self):
+        v1 = self.base_files()
+        v2 = {}
+        for name, buf in v1.items():
+            if not name.endswith(".json"):
+                v2[name] = buf
+                continue
+            obj = json.loads(buf)
+            obj["schema_version"] = 2
+            if name.startswith("nights/"):
+                obj["data"].update(dict.fromkeys(importer.EXPERIENCE_FIELDS))
+            v2[name] = json.dumps(obj, ensure_ascii=False).encode()
+
+        # Archive 1: 2026-12-24 is a tombstone at rev=2 with an old session capture,
+        # plus an in-progress reviving session in work/in_progress.json.
+        old_session = "11111111-1111-4111-8111-111111111111"
+        new_session = "22222222-2222-4222-8222-222222222222"
+        old_mark_id = "11111111-1111-4111-8111-aaaaaaaaaaa1"
+        old_confirm_id = "11111111-1111-4111-8111-aaaaaaaaaaa2"
+        new_start_id = "22222222-2222-4222-8222-bbbbbbbbbbb1"
+        new_mark_id = "22222222-2222-4222-8222-bbbbbbbbbbb2"
+        new_confirm_id = "22222222-2222-4222-8222-bbbbbbbbbbb3"
+
+        def make_cap(cid, sid, kind, occurred, ms, ref=None):
+            return {
+                "id": cid,
+                "session_id": sid,
+                "kind": kind,
+                "occurred_at": occurred,
+                "occurred_epoch_ms": ms,
+                "offset_minutes": 480,
+                "zone_id": "Asia/Shanghai",
+                "local_wall": occurred[:-6],
+                "recorded_at": occurred,
+                "ref_capture_id": ref,
+            }
+
+        old_caps = [
+            make_cap(old_mark_id, old_session, "wake_marked", "2026-12-24T08:00:00+08:00", 1798070400000),
+            make_cap(old_confirm_id, old_session, "wake_confirmed", "2026-12-24T08:00:00+08:00", 1798070400000, old_mark_id),
+        ]
+        new_start_cap = make_cap(new_start_id, new_session, "attempt_started", "2026-12-24T09:30:00+08:00", 1798075800000)
+
+        tomb_files = dict(v2)
+        tomb = json.loads(tomb_files["nights/2026-12-24.json"])
+        tomb["revision"] = 2
+        tomb["deleted_at"] = "2026-12-24T09:00:00+08:00"
+        tomb["data"].update(notes="已删除旧记录", prior_wake_date="2026-12-23", prior_day_sleepiness="often")
+        tomb["captures"] = old_caps
+        tomb_files["nights/2026-12-24.json"] = json.dumps(tomb, ensure_ascii=False).encode()
+        tomb_files["work/in_progress.json"] = json.dumps(
+            {
+                "schema_version": 2,
+                "draft": None,
+                "session": {
+                    "session_id": new_session,
+                    "attempt_started_at": "2026-12-24T09:30:00+08:00",
+                    "target_wake_date": "2026-12-24",
+                    "candidate_wake_at": None,
+                    "work_fields": None,
+                },
+                "captures": [new_start_cap],
+            },
+            ensure_ascii=False,
+        ).encode()
+
+        in1 = self.new_input("tomb_v2")
+        with zipfile.ZipFile(in1 / "01_tombstone.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, data in tomb_files.items():
+                zf.writestr(name, data)
+        res1 = importer.import_sources(in1, self.output)
+        self.assertEqual({"archives": 1, "imported": 1, "quarantined": 0}, res1)
+        conn = self.db()
+        self.assertEqual(
+            (2, "2026-12-24T09:00:00+08:00"),
+            conn.execute("SELECT revision, deleted_at FROM nights WHERE wake_date='2026-12-24'").fetchone(),
+        )
+        self.assertEqual([], conn.execute("SELECT * FROM daytime_reports").fetchall())
+        csv1 = (self.output / "sleep_diary.csv").read_bytes().decode("utf-8-sig")
+        self.assertNotIn("2026-12-24", csv1)
+
+        # Archive 2: same date revived at rev=3 with deleted_at=None, new answers, and both sessions' captures.
+        revived_files = dict(tomb_files)
+        revived = json.loads(revived_files["nights/2026-12-24.json"])
+        revived["revision"] = 3
+        revived["deleted_at"] = None
+        revived["updated_at"] = "2026-12-24T11:30:00+08:00"
+        revived["data"].update(
+            attempt_start_time="09:30",
+            final_wake_time="11:30",
+            sleep_quality="good",
+            rested="fresh",
+            prior_wake_date="2026-12-23",
+            prior_day_sleepiness="alert",
+            notes="删除后重新记录",
+        )
+        revived["captures"] = old_caps + [
+            new_start_cap,
+            make_cap(new_mark_id, new_session, "wake_marked", "2026-12-24T11:30:00+08:00", 1798083000000),
+            make_cap(new_confirm_id, new_session, "wake_confirmed", "2026-12-24T11:30:00+08:00", 1798083000000, new_mark_id),
+        ]
+        revived_files["nights/2026-12-24.json"] = json.dumps(revived, ensure_ascii=False).encode()
+        revived_files.pop("work/in_progress.json", None)
+
+        in2 = self.new_input("revived_v2")
+        with zipfile.ZipFile(in2 / "02_revived.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, data in revived_files.items():
+                zf.writestr(name, data)
+        res2 = importer.import_sources(in2, self.output)
+        self.assertEqual({"archives": 1, "imported": 1, "quarantined": 0}, res2)
+        self.assertIn("updated=1", self.log().splitlines()[-1])
+        self.assertEqual(
+            (3, None, "删除后重新记录", "good"),
+            conn.execute(
+                "SELECT revision, deleted_at, json_extract(data_json,'$.notes'), json_extract(data_json,'$.sleep_quality') FROM nights WHERE wake_date='2026-12-24'"
+            ).fetchone(),
+        )
+        self.assertEqual(
+            5,
+            conn.execute("SELECT count(*) FROM captures WHERE night_wake_date='2026-12-24'").fetchone()[0],
+        )
+        self.assertEqual(
+            [("2026-12-23", "alert", "2026-12-24")],
+            conn.execute("SELECT * FROM daytime_reports").fetchall(),
+        )
+        csv2 = (self.output / "sleep_diary.csv").read_bytes().decode("utf-8-sig")
+        self.assertIn("2026-12-24", csv2)
+        self.assertIn("删除后重新记录", csv2)
+
+        # Re-importing the older tombstone archive afterward must not regress or clear capture linkage.
+        res3 = importer.import_sources(in1, self.output)
+        self.assertEqual({"archives": 1, "imported": 1, "quarantined": 0}, res3)
+        self.assertIn("oldSkipped=1", self.log().splitlines()[-1])
+        self.assertEqual(
+            (3, None),
+            conn.execute("SELECT revision, deleted_at FROM nights WHERE wake_date='2026-12-24'").fetchone(),
+        )
+        self.assertEqual(
+            "2026-12-24",
+            conn.execute("SELECT night_wake_date FROM captures WHERE id=?", (new_start_id,)).fetchone()[0],
+        )
+
     def test_meta_and_plan_global_revisions_are_monotonic_and_conflicts_quarantine(self):
         files = self.base_files()
         plan = {"schema_version": 1, "plan_revision": 1, "scheme": "02"}

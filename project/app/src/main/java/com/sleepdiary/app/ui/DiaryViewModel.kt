@@ -193,7 +193,7 @@ class DiaryViewModel(
             runCatching { repository.backfill(date, answers, allowEarlier) }.onSuccess {
                 when (it) {
                     is SaveNightResult.Saved -> { refreshSnapshotNow(); saved(); message("已补记 $date") }
-                    is SaveNightResult.Unchanged -> message("当天已有记录或删除标记，未覆盖")
+                    is SaveNightResult.Unchanged -> message("当天已有记录，未覆盖")
                     is SaveNightResult.Invalid -> message("请检查醒来日期和填写内容")
                     else -> message("补记失败")
                 }
@@ -390,7 +390,6 @@ class DiaryViewModel(
                     message(if (result.idempotent) "已经保存过，没有重复建记录" else "已保存，可在「记录」里修改")
                 }
                 is ConfirmResult.Collision -> _dialog.value = DiaryDialog.Collision(result.existing.revision, result.changes)
-                is ConfirmResult.TombstoneExists -> _dialog.value = DiaryDialog.Tombstone(result.existing.data.wakeDate, result.existing.revision)
                 is ConfirmResult.EntryBeforeStart -> message("醒来日期 ${result.wakeDate} 早于日记起始日 ${result.diaryStartDate}；请在「记录」中调整起始日")
                 is ConfirmResult.Invalid -> message("尚未保存：${result.issues.joinToString("；") { it.path }} 有格式问题")
                 ConfirmResult.NoCandidate -> message("当前没有待保存的醒来时间")
@@ -413,19 +412,8 @@ class DiaryViewModel(
                     message("预览已更新，请重新核对所选字段")
                 }
                 is ConfirmResult.Invalid -> message("尚未保存：${result.issues.joinToString("；") { it.path }} 有格式问题")
-                is ConfirmResult.TombstoneExists -> _dialog.value = DiaryDialog.Tombstone(result.existing.data.wakeDate, result.existing.revision)
                 is ConfirmResult.EntryBeforeStart -> message("醒来日期早于日记起始日")
                 ConfirmResult.NoCandidate -> message("当前没有待确认的醒来时间")
-            }
-        }
-    }
-
-    fun restoreTombstone(revision: Int) {
-        launchExclusiveAction {
-            when (val result = repository.restoreTombstone(revision)) {
-                is ConfirmResult.Recorded -> { _dialog.value = null; refreshSnapshotNow(); message("已恢复该日期的原记录") }
-                is ConfirmResult.TombstoneExists -> _dialog.value = DiaryDialog.Tombstone(result.existing.data.wakeDate, result.existing.revision)
-                else -> { _dialog.value = null; refreshSnapshotNow(); message("无法恢复，请刷新后重试") }
             }
         }
     }

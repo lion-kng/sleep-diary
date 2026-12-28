@@ -17,8 +17,8 @@ android {
         applicationId = "com.sleepdiary.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.7.4"
+        versionCode = 14
+        versionName = "0.7.5"
     }
 
     buildTypes {

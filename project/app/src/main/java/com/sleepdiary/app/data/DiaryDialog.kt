@@ -11,7 +11,6 @@ sealed interface DiaryDialog {
         val expectedRevision: Int,
         val changes: List<NightFieldChange>,
     ) : DiaryDialog
-    data class Tombstone(val wakeDate: String, val revision: Int) : DiaryDialog
     data class DeleteNight(val wakeDate: String) : DiaryDialog
     data class ResetDiaryStart(val current: String?) : DiaryDialog
 }

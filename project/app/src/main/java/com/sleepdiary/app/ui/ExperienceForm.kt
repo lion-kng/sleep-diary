@@ -193,7 +193,7 @@ fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> 
     var date by rememberSaveable { mutableStateOf(today.minusDays(1).toString()) }
     val day = LocalDate.parse(date)
     var data by remember { mutableStateOf(NightData.empty(day, 1)) }
-    val existing = state.night(date)
+    val activeExisting = state.night(date)?.takeIf { it.deletedAtMs == null }
     val earlier = state.diaryStartDate?.let { date < it } == true
     var confirm by remember { mutableStateOf(false) }
     fun save() = viewModel.backfill(day, data, earlier, close)
@@ -204,7 +204,7 @@ fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> 
             Text("补记一晚", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Button(
                 onClick = { if (earlier) confirm = true else save() },
-                enabled = !actionBusy && existing == null && day <= today,
+                enabled = !actionBusy && activeExisting == null && day <= today,
             ) {
                 Text("保存")
             }
@@ -215,8 +215,7 @@ fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> 
         }
         when {
             day > today -> Text("请选择今天或以前的日期。")
-            existing?.deletedAtMs != null -> Text("这一天已有删除标记，不能直接覆盖。")
-            existing != null -> TextButton(onClick = { close(); open(date) }) { Text("这一天已记录，打开修改  ›") }
+            activeExisting != null -> TextButton(onClick = { close(); open(date) }) { Text("这一天已记录，打开修改  ›") }
             else -> {
                 EditTimes(data) { data = it }
                 AnswerEditor(data) { data = it }
