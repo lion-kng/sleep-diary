@@ -22,7 +22,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,6 +41,8 @@ import com.sleepdiary.app.domain.parseHHMM
 import com.sleepdiary.app.domain.formatHHMM
 import java.time.LocalTime
 import java.time.LocalDate
+
+val LocalFlushEdits = staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
 fun DiaryCard(
@@ -186,6 +190,8 @@ fun ValidatedNumberField(
     helper: String? = null,
     onChange: (Int?) -> Unit,
 ) {
+    val flushEdits = LocalFlushEdits.current
+    var hadFocus by remember { mutableStateOf(false) }
     var text by remember(value) { mutableStateOf(value?.toString().orEmpty()) }
     val parsed = text.toIntOrNull()
     val invalid = text.isNotBlank() && (parsed == null || (range != null && parsed !in range))
@@ -201,7 +207,10 @@ fun ValidatedNumberField(
                 onChange(number)
             }
         },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().onFocusChanged { focusState ->
+            if (hadFocus && !focusState.isFocused) flushEdits()
+            hadFocus = focusState.isFocused
+        },
         singleLine = true,
         label = { Text(label) },
         isError = invalid,
@@ -224,10 +233,15 @@ fun DiaryTextField(
     helper: String? = null,
     onChange: (String?) -> Unit,
 ) {
+    val flushEdits = LocalFlushEdits.current
+    var hadFocus by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value.orEmpty(),
         onValueChange = { onChange(it.ifEmpty { null }) },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().onFocusChanged { focusState ->
+            if (hadFocus && !focusState.isFocused) flushEdits()
+            hadFocus = focusState.isFocused
+        },
         singleLine = singleLine,
         minLines = minLines,
         label = { Text(label) },

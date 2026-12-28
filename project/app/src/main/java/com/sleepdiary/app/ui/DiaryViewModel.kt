@@ -24,6 +24,8 @@ import com.sleepdiary.app.data.StartAttemptResult
 import com.sleepdiary.app.data.contractDateTimeToEpochMs
 import com.sleepdiary.app.data.local.entity.NightEntity
 import com.sleepdiary.app.domain.NightData
+import com.sleepdiary.app.domain.ValidationIssue
+import com.sleepdiary.app.domain.forPreviousDay
 import com.sleepdiary.app.domain.parseHHMM
 import com.sleepdiary.app.export.ArchiveDecodeResult
 import com.sleepdiary.app.export.BackupArchiveCodec
@@ -43,9 +45,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalTime
@@ -58,6 +65,288 @@ data class DraftForm(
     val latestOutOfBed: String? = null,
     val plannedAttemptTime: String? = null,
 )
+
+sealed interface NightSaveStatus {
+    data object Idle : NightSaveStatus
+    data object Saving : NightSaveStatus
+    data object Saved : NightSaveStatus
+    data class Error(val message: String) : NightSaveStatus
+}
+
+data class BackfillDraft(
+    val date: String,
+    val data: NightData,
+) {
+    val isDirty: Boolean
+        get() = data.copy(wakeDate = "", priorWakeDate = null, entryNo = 1) !=
+            NightData.empty(LocalDate.parse(date), 1).copy(wakeDate = "", priorWakeDate = null, entryNo = 1)
+}
+
+internal const val EDIT_DEBOUNCE_MS = 500L
+
+/**
+ * Separates the cancellable debounce timer from a single serialized in-flight persist coroutine.
+ * [flush], [cancelPending], [flushAndRun] and [cancelAndRun] never cancel an active DB write.
+ */
+internal class SerialDebounceWriter<T>(
+    private val scope: CoroutineScope,
+    private val debounceMs: Long = EDIT_DEBOUNCE_MS,
+    private val persist: suspend (value: T, version: Long, isLatest: () -> Boolean) -> Unit,
+    private val onPersistFailure: (value: T, version: Long, error: Exception, isLatest: () -> Boolean) -> Boolean,
+) {
+    private val lock = Any()
+    private val mutex = Mutex()
+    private var debounceJob: Job? = null
+    private var persistJob: Job? = null
+    private var pendingValue: T? = null
+    private var pendingVersion: Long = 0L
+
+    var version: Long = 0L
+        private set
+
+    fun hasPending(): Boolean = synchronized(lock) { pendingValue != null }
+
+    fun currentPending(): T? = synchronized(lock) { pendingValue }
+
+    fun hasActiveDebounce(): Boolean = synchronized(lock) { debounceJob?.isActive == true }
+
+    fun submit(value: T, debounce: Boolean): Long {
+        val (oldDebounce, assignedVersion) = synchronized(lock) {
+            val prev = debounceJob
+            debounceJob = null
+            version += 1L
+            val nextVersion = version
+            pendingValue = value
+            pendingVersion = nextVersion
+            prev to nextVersion
+        }
+        oldDebounce?.cancel()
+        if (debounce) {
+            val job = scope.launch {
+                delay(debounceMs)
+                synchronized(lock) {
+                    if (debounceJob === coroutineContext[Job]) debounceJob = null
+                }
+                startDrain()
+            }
+            synchronized(lock) {
+                if (version == assignedVersion && pendingValue != null && !job.isCompleted) {
+                    debounceJob = job
+                } else {
+                    job.cancel()
+                }
+            }
+        } else {
+            startDrain()
+        }
+        return assignedVersion
+    }
+
+    /** Cancels only the debounce delay job, never an in-flight persist job, and drains pending. */
+    fun flush() {
+        val (oldDebounce, shouldDrain) = synchronized(lock) {
+            val prev = debounceJob
+            debounceJob = null
+            prev to (pendingValue != null)
+        }
+        oldDebounce?.cancel()
+        if (shouldDrain) {
+            startDrain()
+        }
+    }
+
+    /**
+     * Cancels only the debounce delay job, clears pending data, and advances [version] so any
+     * in-flight persist sees `isLatest() == false`.
+     */
+    fun cancelPending(): Long {
+        val (oldDebounce, nextVersion) = synchronized(lock) {
+            val prev = debounceJob
+            debounceJob = null
+            pendingValue = null
+            version += 1L
+            prev to version
+        }
+        oldDebounce?.cancel()
+        return nextVersion
+    }
+
+    /**
+     * Cancels the debounce timer, drains pending writes synchronously under [mutex], and runs
+     * [block] before releasing [mutex].
+     */
+    suspend fun <R> flushAndRun(block: suspend () -> R): R {
+        val oldDebounce = synchronized(lock) {
+            val prev = debounceJob
+            debounceJob = null
+            prev
+        }
+        oldDebounce?.cancel()
+        return mutex.withLock {
+            drainLocked()
+            block()
+        }
+    }
+
+    /**
+     * Cancels pending debounce, clears pending data, advances [version], waits for any in-flight
+     * persist to settle under [mutex], and then executes [block].
+     */
+    suspend fun <R> cancelAndRun(block: suspend () -> R): R {
+        cancelPending()
+        return mutex.withLock {
+            block()
+        }
+    }
+
+    private fun startDrain() {
+        synchronized(lock) {
+            if (persistJob?.isActive == true || !scope.isActive) return
+            val launched = scope.launch {
+                var pausedAfterFailure = false
+                try {
+                    mutex.withLock {
+                        pausedAfterFailure = drainLocked()
+                    }
+                } finally {
+                    val shouldRestart = synchronized(lock) {
+                        persistJob = null
+                        !pausedAfterFailure && pendingValue != null && debounceJob?.isActive != true && scope.isActive
+                    }
+                    if (shouldRestart) {
+                        startDrain()
+                    }
+                }
+            }
+            if (!launched.isCompleted) {
+                persistJob = launched
+            }
+        }
+    }
+
+    /** Returns true if draining paused after re-queueing a failed item (prevents tight spin). */
+    private suspend fun drainLocked(): Boolean {
+        while (true) {
+            val item = synchronized(lock) {
+                val value = pendingValue ?: return false
+                val itemVersion = pendingVersion
+                pendingValue = null
+                value to itemVersion
+            }
+            val (value, itemVersion) = item
+            val isLatest = { synchronized(lock) { version == itemVersion } }
+            try {
+                persist(value, itemVersion, isLatest)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val requeue = onPersistFailure(value, itemVersion, e, isLatest)
+                if (requeue) {
+                    synchronized(lock) {
+                        if (version == itemVersion && pendingValue == null) {
+                            pendingValue = value
+                            pendingVersion = itemVersion
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+    }
+}
+
+internal suspend fun executeNightPersist(
+    save: suspend () -> SaveNightResult,
+    isLatest: () -> Boolean,
+    onUpdateLocal: (SaveNightResult, Boolean) -> Unit,
+    onStatus: (NightSaveStatus) -> Unit,
+    onClearStatus: () -> Unit,
+    onMessage: (String) -> Unit,
+    onRefreshReminders: suspend () -> Unit,
+    onRefreshAll: () -> Unit,
+) {
+    val result = save()
+    val latest = isLatest()
+    when (result) {
+        is SaveNightResult.Saved -> {
+            onUpdateLocal(result, latest)
+            if (latest) {
+                onStatus(NightSaveStatus.Saved)
+                try {
+                    onRefreshReminders()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Reminder refresh is best-effort and must not fail a committed save.
+                }
+            }
+        }
+        is SaveNightResult.Invalid -> {
+            if (latest) {
+                val detail = formatValidationIssues(result.issues)
+                val errorText = if (detail.isNotBlank()) "尚未保存：$detail" else "尚未保存，请检查填写内容"
+                onStatus(NightSaveStatus.Error(errorText))
+                onMessage(errorText)
+            }
+        }
+        is SaveNightResult.Unchanged -> {
+            onUpdateLocal(result, latest)
+            if (latest) {
+                onStatus(NightSaveStatus.Saved)
+            }
+        }
+        SaveNightResult.NotFound -> {
+            if (latest) {
+                onClearStatus()
+                onMessage("记录不存在或已删除")
+                onRefreshAll()
+            }
+        }
+    }
+}
+
+internal fun runExclusiveWorkCommand(
+    actionBusy: MutableStateFlow<Boolean>,
+    scope: CoroutineScope,
+    workWriter: SerialDebounceWriter<NightData>,
+    readWork: () -> NightData?,
+    action: suspend (NightData?) -> Unit,
+): Boolean {
+    if (actionBusy.value) return false
+    actionBusy.value = true
+    scope.launch {
+        try {
+            workWriter.cancelAndRun {
+                action(readWork())
+            }
+        } finally {
+            actionBusy.value = false
+        }
+    }
+    return true
+}
+
+internal fun defaultBackfillDate(
+    today: LocalDate,
+    diaryStartDate: LocalDate?,
+    activeWakeDates: Set<String>,
+): LocalDate {
+    if (diaryStartDate == null) {
+        var candidate = today
+        repeat(3650) {
+            if (candidate.toString() !in activeWakeDates) return candidate
+            candidate = candidate.minusDays(1)
+        }
+        return today
+    }
+    if (today.isBefore(diaryStartDate)) return today
+    var candidate = today
+    while (!candidate.isBefore(diaryStartDate)) {
+        if (candidate.toString() !in activeWakeDates) return candidate
+        candidate = candidate.minusDays(1)
+    }
+    return today
+}
 
 data class DiaryUiState(
     val loading: Boolean = true,
@@ -112,6 +401,47 @@ class DiaryViewModel(
 
     private val _backupEvents = MutableSharedFlow<BackupEvent>(extraBufferCapacity = 4)
     val backupEvents: SharedFlow<BackupEvent> = _backupEvents.asSharedFlow()
+
+    private val _nightSaveStatuses = MutableStateFlow<Map<String, NightSaveStatus>>(emptyMap())
+    val nightSaveStatuses: StateFlow<Map<String, NightSaveStatus>> = _nightSaveStatuses.asStateFlow()
+
+    private val _backfillDraft = MutableStateFlow<BackfillDraft?>(null)
+    val backfillDraft: StateFlow<BackfillDraft?> = _backfillDraft.asStateFlow()
+
+    private val workWriter = SerialDebounceWriter<NightData>(
+        scope = viewModelScope,
+        debounceMs = EDIT_DEBOUNCE_MS,
+        persist = { toSave, _, _ -> persistPendingWork(toSave) },
+        onPersistFailure = { _, _, _, isLatest ->
+            if (isLatest()) {
+                message("临时草稿保存失败，请稍后重试")
+                true
+            } else {
+                false
+            }
+        },
+    )
+
+    private val nightWriters = mutableMapOf<String, SerialDebounceWriter<NightData>>()
+
+    private fun nightWriter(wakeDate: String): SerialDebounceWriter<NightData> =
+        synchronized(nightWriters) {
+            nightWriters.getOrPut(wakeDate) {
+                SerialDebounceWriter(
+                    scope = viewModelScope,
+                    debounceMs = EDIT_DEBOUNCE_MS,
+                    persist = { toSave, _, isLatest -> persistNightEdit(wakeDate, toSave, isLatest) },
+                    onPersistFailure = { _, _, _, isLatest ->
+                        if (isLatest()) {
+                            _nightSaveStatuses.update { it + (wakeDate to NightSaveStatus.Error("保存失败，请点击重试")) }
+                            message("保存失败，请稍后重试")
+                        }
+                        false
+                    },
+                )
+            }
+        }
+
     private var pendingExport: ExportArtifact? = null
     private var pendingRestoreArchive: BackupArchiveData? = null
     private var shareCleanupJob: Job? = null
@@ -188,13 +518,48 @@ class DiaryViewModel(
         }
     }
 
+    fun ensureBackfillDraft() {
+        if (_backfillDraft.value != null) return
+        val current = _state.value
+        val today = com.sleepdiary.app.domain.contractToday()
+        val startDate = current.diaryStartDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val activeDates = current.activeNights.map { it.data.wakeDate }.toSet()
+        val defaultDate = defaultBackfillDate(today, startDate, activeDates)
+        _backfillDraft.value = BackfillDraft(
+            date = defaultDate.toString(),
+            data = NightData.empty(defaultDate, 1),
+        )
+    }
+
+    fun updateBackfillDate(date: String) {
+        val parsed = runCatching { LocalDate.parse(date) }.getOrNull() ?: return
+        val current = _backfillDraft.value
+        val base = current?.data ?: NightData.empty(parsed, 1)
+        _backfillDraft.value = BackfillDraft(
+            date = date,
+            data = base.copy(wakeDate = date).forPreviousDay(parsed.minusDays(1)),
+        )
+    }
+
+    fun updateBackfillData(data: NightData) {
+        val current = _backfillDraft.value ?: return
+        _backfillDraft.value = current.copy(data = data)
+    }
+
+    fun clearBackfillDraft() {
+        _backfillDraft.value = null
+    }
+
     fun backfill(date: LocalDate, answers: NightData, allowEarlier: Boolean, saved: () -> Unit) {
         launchExclusiveAction {
             runCatching { repository.backfill(date, answers, allowEarlier) }.onSuccess {
                 when (it) {
-                    is SaveNightResult.Saved -> { refreshSnapshotNow(); saved(); message("已补记 $date") }
+                    is SaveNightResult.Saved -> { _backfillDraft.value = null; refreshSnapshotNow(); saved(); message("已补记 $date") }
                     is SaveNightResult.Unchanged -> message("当天已有记录，未覆盖")
-                    is SaveNightResult.Invalid -> message("请检查醒来日期和填写内容")
+                    is SaveNightResult.Invalid -> {
+                        val detail = formatValidationIssues(it.issues)
+                        message(if (detail.isNotBlank()) "请检查：$detail" else "请检查醒来日期和填写内容")
+                    }
                     else -> message("补记失败")
                 }
             }.onFailure { message("补记失败，原记录未改变") }
@@ -289,7 +654,7 @@ class DiaryViewModel(
             }
             when (val result = repository.requestStartAttempt(draftTarget, bedtimeAnswers)) {
                 is StartAttemptResult.Started -> { bedtimeAnswers = emptyWork(); _dialog.value = null; refreshSnapshotNow(); message("已记下睡前时间，晚安") }
-                is StartAttemptResult.UpdateAttemptPrompt -> _dialog.value = DiaryDialog.UpdateAttempt(result.session.attemptStartedAtMs ?: 0L)
+                is StartAttemptResult.UpdateAttemptPrompt -> _dialog.value = DiaryDialog.UpdateAttempt(result.session.attemptStartedAtMs)
                 is StartAttemptResult.TargetOccupied -> _dialog.value = DiaryDialog.StartTargetOccupied(result.targetWakeDate)
             }
         }
@@ -309,7 +674,7 @@ class DiaryViewModel(
         launchExclusiveAction {
             when (val result = repository.requestStartAttempt(target, bedtimeAnswers)) {
                 is StartAttemptResult.Started -> { bedtimeAnswers = emptyWork(); _dialog.value = null; refreshSnapshotNow(); message("已按新目标日开始") }
-                is StartAttemptResult.UpdateAttemptPrompt -> _dialog.value = DiaryDialog.UpdateAttempt(result.session.attemptStartedAtMs ?: 0L)
+                is StartAttemptResult.UpdateAttemptPrompt -> _dialog.value = DiaryDialog.UpdateAttempt(result.session.attemptStartedAtMs)
                 is StartAttemptResult.TargetOccupied -> _dialog.value = DiaryDialog.StartTargetOccupied(result.targetWakeDate)
             }
         }
@@ -320,7 +685,7 @@ class DiaryViewModel(
             when (val result = repository.markWake()) {
                 is MarkWakeResult.Candidate -> { _dialog.value = null; refreshSnapshotNow() }
                 is MarkWakeResult.UpdateCandidatePrompt ->
-                    _dialog.value = DiaryDialog.UpdateWake(result.session.candidateWakeAtMs ?: 0L)
+                    _dialog.value = DiaryDialog.UpdateWake(result.session.candidateWakeAtMs)
             }
         }
     }
@@ -355,34 +720,54 @@ class DiaryViewModel(
 
     fun cancelPending(sessionId: String) {
         launchExclusiveAction {
-            if (repository.cancelPending(sessionId)) {
-                bedtimeAnswers = emptyWork()
-                refreshSnapshotNow()
-                message("已撤销本次打卡，原有日记未变")
-            } else refreshSnapshotNow()
+            workWriter.cancelAndRun {
+                if (repository.cancelPending(sessionId)) {
+                    bedtimeAnswers = emptyWork()
+                    refreshSnapshotNow()
+                    message("已撤销本次打卡，原有日记未变")
+                } else refreshSnapshotNow()
+            }
         }
     }
 
     fun revertWake() {
         launchExclusiveAction {
-            val updated = repository.revertWake()
-            if (updated != null) { _dialog.value = null; refreshSnapshotNow(); message("已撤回醒来时间，继续睡吧") }
-        }
-    }
-
-    fun updateWork(transform: (NightData) -> NightData) {
-        val newValue = transform(_state.value.workData ?: emptyWork())
-        _state.update { it.copy(workData = newValue) }
-        viewModelScope.launch {
-            runCatching {
-                if (repository.saveCandidateWork(newValue)) reminderCoordinator.refresh()
+            workWriter.flushAndRun {
+                val updated = repository.revertWake()
+                if (updated != null) { _dialog.value = null; refreshSnapshotNow(); message("已撤回醒来时间，继续睡吧") }
             }
         }
     }
 
+    fun updateWork(debounce: Boolean = false, transform: (NightData) -> NightData) {
+        val newValue = transform(_state.value.workData ?: emptyWork())
+        _state.update { it.copy(workData = newValue) }
+        workWriter.submit(newValue, debounce)
+    }
+
+    private suspend fun persistPendingWork(toSave: NightData) {
+        if (repository.saveCandidateWork(toSave)) {
+            try {
+                reminderCoordinator.refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Reminder refresh is best-effort and must not fail a committed work save.
+            }
+        }
+    }
+
+    fun flushWorkEdit() {
+        workWriter.flush()
+    }
+
     fun confirmAndSave() {
-        val work = _state.value.workData
-        launchExclusiveAction {
+        runExclusiveWorkCommand(
+            actionBusy = _actionBusy,
+            scope = viewModelScope,
+            workWriter = workWriter,
+            readWork = { _state.value.workData },
+        ) { work ->
             when (val result = repository.confirmAndSave(workOverride = work)) {
                 is ConfirmResult.Recorded -> {
                     _dialog.value = null
@@ -391,7 +776,7 @@ class DiaryViewModel(
                 }
                 is ConfirmResult.Collision -> _dialog.value = DiaryDialog.Collision(result.existing.revision, result.changes)
                 is ConfirmResult.EntryBeforeStart -> message("醒来日期 ${result.wakeDate} 早于日记起始日 ${result.diaryStartDate}；请在「记录」中调整起始日")
-                is ConfirmResult.Invalid -> message("尚未保存：${result.issues.joinToString("；") { it.path }} 有格式问题")
+                is ConfirmResult.Invalid -> message("尚未保存：${formatValidationIssues(result.issues)} 有格式问题")
                 ConfirmResult.NoCandidate -> message("当前没有待保存的醒来时间")
             }
         }
@@ -400,8 +785,12 @@ class DiaryViewModel(
     fun confirmOverwrite(selectedFields: Set<String>) {
         val collision = _dialog.value as? DiaryDialog.Collision ?: return
         if (selectedFields.isEmpty()) { message("请至少勾选一个要覆盖的字段"); return }
-        val work = _state.value.workData
-        launchExclusiveAction {
+        runExclusiveWorkCommand(
+            actionBusy = _actionBusy,
+            scope = viewModelScope,
+            workWriter = workWriter,
+            readWork = { _state.value.workData },
+        ) { work ->
             when (val result = repository.confirmAndSave(
                 workOverride = work,
                 overwrite = OverwriteRequest(collision.expectedRevision, selectedFields),
@@ -411,7 +800,7 @@ class DiaryViewModel(
                     _dialog.value = DiaryDialog.Collision(result.existing.revision, result.changes)
                     message("预览已更新，请重新核对所选字段")
                 }
-                is ConfirmResult.Invalid -> message("尚未保存：${result.issues.joinToString("；") { it.path }} 有格式问题")
+                is ConfirmResult.Invalid -> message("尚未保存：${formatValidationIssues(result.issues)} 有格式问题")
                 is ConfirmResult.EntryBeforeStart -> message("醒来日期早于日记起始日")
                 ConfirmResult.NoCandidate -> message("当前没有待确认的醒来时间")
             }
@@ -444,33 +833,70 @@ class DiaryViewModel(
         _state.update { state -> state.copy(nights = state.nights.map { if (it.data.wakeDate == wakeDate) edit(it) else it }) }
     }
 
-    fun editNight(wakeDate: String, transform: (NightData) -> NightData) {
+    fun editNight(wakeDate: String, debounce: Boolean = false, transform: (NightData) -> NightData) {
         val existing = _state.value.night(wakeDate) ?: return
+        if (existing.deletedAtMs != null) return
         val rawEdited = transform(existing.data)
         updateNightLocally(wakeDate) { it.copy(data = rawEdited) }
-        viewModelScope.launch {
-            when (val result = repository.saveRecord(wakeDate, rawEdited)) {
-                is SaveNightResult.Saved -> {
-                    updateNightLocally(wakeDate) { local ->
+        _nightSaveStatuses.update { it + (wakeDate to NightSaveStatus.Saving) }
+        nightWriter(wakeDate).submit(rawEdited, debounce)
+    }
+
+    private suspend fun persistNightEdit(
+        wakeDate: String,
+        toSave: NightData,
+        isLatest: () -> Boolean,
+    ) {
+        executeNightPersist(
+            save = { repository.saveRecord(wakeDate, toSave) },
+            isLatest = isLatest,
+            onUpdateLocal = { result, latest ->
+                when (result) {
+                    is SaveNightResult.Saved -> updateNightLocally(wakeDate) { local ->
                         local.copy(
-                            data = local.data.copy(
-                                entryNo = result.night.data.entryNo,
-                                caseA = result.night.data.caseA,
-                                caseB = result.night.data.caseB,
-                            ),
-                            revision = result.night.revision,
-                            updatedAtMs = result.night.updatedAtMs,
+                            data = if (latest) {
+                                local.data.copy(
+                                    entryNo = result.night.data.entryNo,
+                                    caseA = result.night.data.caseA,
+                                    caseB = result.night.data.caseB,
+                                )
+                            } else {
+                                local.data
+                            },
+                            revision = maxOf(local.revision, result.night.revision),
+                            updatedAtMs = maxOf(local.updatedAtMs, result.night.updatedAtMs),
                         )
                     }
-                    runCatching { reminderCoordinator.refresh() }
+                    is SaveNightResult.Unchanged -> updateNightLocally(wakeDate) {
+                        it.copy(revision = maxOf(it.revision, result.night.revision))
+                    }
+                    else -> Unit
                 }
-                is SaveNightResult.Invalid -> message("尚未保存：${result.issues.joinToString("；") { it.path }}")
-                is SaveNightResult.Unchanged -> {
-                    updateNightLocally(wakeDate) { it.copy(revision = result.night.revision) }
-                }
-                SaveNightResult.NotFound -> { message("记录不存在或已删除"); refresh() }
-            }
-        }
+            },
+            onStatus = { status -> _nightSaveStatuses.update { it + (wakeDate to status) } },
+            onClearStatus = { _nightSaveStatuses.update { it - wakeDate } },
+            onMessage = ::message,
+            onRefreshReminders = { reminderCoordinator.refresh() },
+            onRefreshAll = ::refresh,
+        )
+    }
+
+    fun flushNightEdit(wakeDate: String) {
+        val writer = synchronized(nightWriters) { nightWriters[wakeDate] } ?: return
+        writer.flush()
+    }
+
+    fun flushPendingEdits() {
+        val writers = synchronized(nightWriters) { nightWriters.values.toList() }
+        writers.forEach { it.flush() }
+        flushWorkEdit()
+    }
+
+    fun retryNightSave(wakeDate: String) {
+        val current = _state.value.night(wakeDate) ?: return
+        if (current.deletedAtMs != null) return
+        _nightSaveStatuses.update { it + (wakeDate to NightSaveStatus.Saving) }
+        nightWriter(wakeDate).submit(current.data, debounce = false)
     }
 
     fun askDelete(wakeDate: String) { _dialog.value = DiaryDialog.DeleteNight(wakeDate) }
@@ -478,7 +904,11 @@ class DiaryViewModel(
     fun confirmDelete() {
         val dialog = _dialog.value as? DiaryDialog.DeleteNight ?: return
         launchExclusiveAction {
-            val deleted = repository.deleteNight(dialog.wakeDate)
+            val writer = nightWriter(dialog.wakeDate)
+            val deleted = writer.cancelAndRun {
+                _nightSaveStatuses.update { it - dialog.wakeDate }
+                repository.deleteNight(dialog.wakeDate)
+            }
             _dialog.value = null
             refreshSnapshotNow()
             message(if (deleted) "已删除 ${dialog.wakeDate}（写入墓碑，保留历史审计）" else "记录已删除或不存在")

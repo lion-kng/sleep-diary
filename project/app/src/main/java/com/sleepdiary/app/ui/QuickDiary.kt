@@ -39,8 +39,32 @@ internal fun sleepSummary(data: NightData): String {
     }
 }
 
+internal fun hasWakeAnswers(data: NightData?): Boolean {
+    if (data == null) return false
+    return listOfNotNull(
+        data.sleepQuality,
+        data.rested,
+        data.finalWakeReason,
+        data.finalWakeReasonOther,
+        data.sleepDifficulties,
+        data.specialTags,
+        data.notes,
+        data.wantSleepMore,
+        data.leaveBedTime,
+        data.restless,
+    ).any { it.isNotBlank() } ||
+        data.sleepLatencyMin != null ||
+        data.nightAwakeMin != null ||
+        data.morningResleepMin != null
+}
+
 @Composable
-fun TodayScreen(viewModel: DiaryViewModel, state: DiaryUiState, onOpen: (String) -> Unit) {
+fun TodayScreen(
+    viewModel: DiaryViewModel,
+    state: DiaryUiState,
+    onOpen: (String) -> Unit,
+    onStartPreparing: () -> Unit = {},
+) {
     val phase = state.phase
     val waking = phase as? DiaryPhase.CandidateWake
     val sleeping = phase as? DiaryPhase.Sleeping
@@ -54,13 +78,6 @@ fun TodayScreen(viewModel: DiaryViewModel, state: DiaryUiState, onOpen: (String)
     val recent = remember(state.nights) { state.activeNights.maxByOrNull { it.data.wakeDate }?.data }
     val recordedToday = state.night(today.toString())?.takeIf { it.deletedAtMs == null }
     val start = (sleeping?.session ?: waking?.session)?.attemptStartedAtMs?.let { epochMsToContractHHMM(it) }
-    var preparing by rememberSaveable { mutableStateOf(false) }
-    if (preparing && sleeping == null && waking == null) {
-        val target = if (recordedToday != null) today.plusDays(1) else targetWakeDateAt(now.toInstant())
-        BedtimeForm(viewModel, target.minusDays(1)) { preparing = false }
-        return
-    }
-    LaunchedEffect(sleeping, waking) { if (sleeping != null || waking != null) preparing = false }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Column(
@@ -69,33 +86,22 @@ fun TodayScreen(viewModel: DiaryViewModel, state: DiaryUiState, onOpen: (String)
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 16.dp, start = if (waking == null) 0.dp else 8.dp, end = if (waking == null) 0.dp else 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("睡眠日记", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(today.format(dayFormat), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val leftLabel = when {
-                        waking != null -> "继续睡"
-                        sleeping != null -> "已入睡"
-                        else -> "准备入睡"
-                    }
-                    val rightLabel = when {
-                        waking != null -> "改时间"
-                        sleeping == null && recordedToday != null -> "查看今天"
-                        else -> "睡醒了"
-                    }
-                    ActionTile(true, Modifier.weight(1f), waking != null, leftLabel) {
-                        when {
-                            waking != null -> viewModel.revertWake()
-                            sleeping != null -> viewModel.startAttempt()
-                            else -> preparing = true
+                if (waking == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val leftLabel = if (sleeping != null) "已入睡" else "准备入睡"
+                        val rightLabel = if (sleeping == null && recordedToday != null) "查看今天" else "睡醒了"
+                        ActionTile(true, Modifier.weight(1f), false, leftLabel) {
+                            if (sleeping != null) viewModel.startAttempt() else onStartPreparing()
                         }
-                    }
-                    ActionTile(false, Modifier.weight(1f), waking != null, rightLabel) {
-                        when {
-                            waking != null -> viewModel.openCandidateTimeEditor()
-                            sleeping == null && recordedToday != null -> onOpen(recordedToday.data.wakeDate)
-                            else -> viewModel.markWake()
+                        ActionTile(false, Modifier.weight(1f), false, rightLabel) {
+                            if (sleeping == null && recordedToday != null) onOpen(recordedToday.data.wakeDate) else viewModel.markWake()
                         }
                     }
                 }
@@ -179,28 +185,57 @@ private fun ActionTile(bedtime: Boolean, modifier: Modifier, compact: Boolean, l
 @Composable
 private fun WakeForm(viewModel: DiaryViewModel, data: NightData, ms: Long, start: String?) {
     val actionBusy by viewModel.actionBusy.collectAsState()
-    FormBlock {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("${epochMsToContractHHMM(ms)} 醒来", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${epochMsToContractDate(ms)} · ${start?.let { "$it 开始" } ?: "睡前时间可后补"}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = viewModel::openCandidateTimeEditor, enabled = !actionBusy) { Text("改时间") }
-        }
-        MorningQuestions(data) { value -> viewModel.updateWork { value } }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = viewModel::revertWake, enabled = !actionBusy) { Text("继续睡") }
-            Button(
-                onClick = viewModel::confirmAndSave,
-                enabled = !actionBusy,
-                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-            ) {
-                Text("保存这一晚", style = MaterialTheme.typography.titleMedium)
-            }
-        }
+    var confirmingRevert by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.flushWorkEdit() }
     }
-    ExtraAnswers(data) { value -> viewModel.updateWork { value } }
+    CompositionLocalProvider(LocalFlushEdits provides viewModel::flushWorkEdit) {
+        FormBlock {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("${epochMsToContractHHMM(ms)} 醒来", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("${epochMsToContractDate(ms)} · ${start?.let { "$it 开始" } ?: "睡前时间可后补"}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = viewModel::openCandidateTimeEditor, enabled = !actionBusy) { Text("改时间") }
+            }
+            MorningQuestions(data) { value -> viewModel.updateWork { value } }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(
+                    onClick = {
+                        if (hasWakeAnswers(data)) confirmingRevert = true else viewModel.revertWake()
+                    },
+                    enabled = !actionBusy,
+                ) { Text("继续睡") }
+                Button(
+                    onClick = viewModel::confirmAndSave,
+                    enabled = !actionBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                ) {
+                    Text("保存这一晚", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        ExtraAnswers(
+            data = data,
+            edit = { value -> viewModel.updateWork { value } },
+            onTextEdit = { value -> viewModel.updateWork(debounce = true) { value } },
+        )
+    }
+    if (confirmingRevert) AlertDialog(
+        onDismissRequest = { confirmingRevert = false },
+        title = { Text("继续睡？") },
+        text = { Text("已填写的内容会暂时保留，不会丢失。再次点「睡醒了」可以继续编辑并保存。") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmingRevert = false
+                viewModel.revertWake()
+            }) { Text("继续睡") }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirmingRevert = false }) { Text("取消") }
+        },
+    )
 }
 
 

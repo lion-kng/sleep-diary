@@ -17,9 +17,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import com.sleepdiary.app.data.DiaryPhase
+import com.sleepdiary.app.domain.contractNow
+import com.sleepdiary.app.domain.targetWakeDateAt
 import com.sleepdiary.app.ui.theme.SleepDiaryTheme
 
 @Composable
@@ -33,6 +37,14 @@ fun SleepDiaryApp(viewModel: DiaryViewModel) {
     var selectedWakeDate by rememberSaveable { mutableStateOf<String?>(null) }
     val pages = rememberSaveableStateHolder()
     var backupOpen by rememberSaveable { mutableStateOf(false) }
+    var preparingBedtime by rememberSaveable { mutableStateOf(false) }
+    var addingBackfill by rememberSaveable { mutableStateOf(false) }
+
+    val waking = state.phase as? DiaryPhase.CandidateWake
+    val sleeping = state.phase as? DiaryPhase.Sleeping
+    LaunchedEffect(sleeping, waking) {
+        if (sleeping != null || waking != null) preparingBedtime = false
+    }
 
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         viewModel.completeSaveBackup(uri)
@@ -71,22 +83,30 @@ fun SleepDiaryApp(viewModel: DiaryViewModel) {
             }
         }
     }
-    BackHandler(enabled = selectedWakeDate != null || backupOpen || tab != DiaryTab.Today) {
+    BackHandler(enabled = selectedWakeDate != null || backupOpen || preparingBedtime || addingBackfill || tab != DiaryTab.Today) {
         when {
-            selectedWakeDate != null -> selectedWakeDate = null
+            selectedWakeDate != null -> {
+                selectedWakeDate?.let(viewModel::flushNightEdit)
+                selectedWakeDate = null
+            }
             backupOpen -> backupOpen = false
+            preparingBedtime -> preparingBedtime = false
+            addingBackfill -> addingBackfill = false
             else -> tab = DiaryTab.Today
         }
     }
 
+    val showBottomNav = selectedWakeDate == null && !backupOpen && !preparingBedtime && !addingBackfill
+
     SleepDiaryTheme {
         Surface(Modifier.fillMaxSize()) {
-            Column {
+            Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f)) {
                     val date = selectedWakeDate
                     when {
                         state.loading -> LoadingScreen()
                         date != null -> NightDetailScreen(viewModel, state.night(date), date) {
+                            viewModel.flushNightEdit(date)
                             selectedWakeDate = null
                         }
                         backupOpen -> BackupScreen(
@@ -95,15 +115,35 @@ fun SleepDiaryApp(viewModel: DiaryViewModel) {
                             onBack = { backupOpen = false },
                             onChooseRestore = { openBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                         )
+                        preparingBedtime && sleeping == null && waking == null -> {
+                            val now = contractNow()
+                            val today = now.toLocalDate()
+                            val recordedToday = state.night(today.toString())?.takeIf { it.deletedAtMs == null }
+                            val target = if (recordedToday != null) today.plusDays(1) else targetWakeDateAt(now.toInstant())
+                            BedtimeForm(viewModel, target.minusDays(1)) { preparingBedtime = false }
+                        }
+                        addingBackfill -> BackfillScreen(
+                            viewModel = viewModel,
+                            state = state,
+                            close = { addingBackfill = false },
+                            open = { selectedWakeDate = it },
+                        )
                         else -> pages.SaveableStateProvider(tab.name) {
                             when (tab) {
-                                DiaryTab.Today -> TodayScreen(viewModel, state) {
-                                    selectedWakeDate = it
-                                }
+                                DiaryTab.Today -> TodayScreen(
+                                    viewModel = viewModel,
+                                    state = state,
+                                    onOpen = { selectedWakeDate = it },
+                                    onStartPreparing = { preparingBedtime = true },
+                                )
                                 DiaryTab.Records -> HistoryScreen(
                                     viewModel = viewModel,
                                     state = state,
                                     onOpen = { selectedWakeDate = it },
+                                    onAddBackfill = {
+                                        viewModel.ensureBackfillDraft()
+                                        addingBackfill = true
+                                    },
                                     onResetStart = viewModel::openResetDiaryStart,
                                 )
                                 DiaryTab.Settings -> SettingsScreen(viewModel, state) { backupOpen = true }
@@ -111,7 +151,7 @@ fun SleepDiaryApp(viewModel: DiaryViewModel) {
                         }
                     }
                 }
-                if (selectedWakeDate == null && !backupOpen) DiaryNavigation(tab) { tab = it }
+                if (showBottomNav) DiaryNavigation(tab) { tab = it }
             }
         }
         DiaryDialogs(viewModel, dialog)

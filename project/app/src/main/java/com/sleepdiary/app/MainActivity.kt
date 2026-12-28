@@ -25,4 +25,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         diaryViewModel.onAppResumed()
     }
+
+    override fun onPause() {
+        diaryViewModel.flushPendingEdits()
+        super.onPause()
+    }
 }

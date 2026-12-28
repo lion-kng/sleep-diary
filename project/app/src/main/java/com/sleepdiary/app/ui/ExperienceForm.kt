@@ -102,7 +102,7 @@ fun MorningQuestions(data: NightData, edit: (NightData) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ExtraAnswers(data: NightData, edit: (NightData) -> Unit) {
+fun ExtraAnswers(data: NightData, edit: (NightData) -> Unit, onTextEdit: (NightData) -> Unit = edit) {
     val count = data.specialTags?.split(';')?.count { it.isNotBlank() } ?: 0
     ExpandCard(if (count == 0) "特殊情况与备注" else "特殊情况 · 已选 $count 项") {
         val groups = listOf("饮食" to 4, "心情" to 4, "身体" to 4, "环境" to 4, "行为" to 2)
@@ -120,7 +120,7 @@ fun ExtraAnswers(data: NightData, edit: (NightData) -> Unit) {
             }
             offset += size
         }
-        DiaryTextField("备注（选填）", data.notes, singleLine = false, minLines = 2) { edit(data.copy(notes = it)) }
+        DiaryTextField("备注（选填）", data.notes, singleLine = false, minLines = 2) { onTextEdit(data.copy(notes = it)) }
     }
 }
 
@@ -138,8 +138,11 @@ fun BedtimeForm(viewModel: DiaryViewModel, day: LocalDate, cancel: () -> Unit) {
     val actionBusy by viewModel.actionBusy.collectAsState()
     BackHandler(onBack = cancel)
     Surface(color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 14.dp)) {
+        Column(
+            Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(horizontal = 14.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                 TextButton(onClick = cancel, enabled = !actionBusy) { Text("‹ 返回") }
                 Text("睡前感受", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -174,7 +177,7 @@ fun EditTimes(data: NightData, edit: (NightData) -> Unit) {
 }
 
 @Composable
-fun AnswerEditor(data: NightData, edit: (NightData) -> Unit) {
+fun AnswerEditor(data: NightData, edit: (NightData) -> Unit, onTextEdit: (NightData) -> Unit = edit) {
     FormBlock {
         SectionTitle("睡前感受")
         BedtimeQuestions(data, data.priorWakeDate?.let(LocalDate::parse) ?: data.wakeLocalDate().minusDays(1), edit)
@@ -183,44 +186,81 @@ fun AnswerEditor(data: NightData, edit: (NightData) -> Unit) {
         SectionTitle("醒来感受")
         MorningQuestions(data, edit)
     }
-    ExtraAnswers(data, edit)
+    ExtraAnswers(data, edit, onTextEdit)
 }
 
 @Composable
 fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> Unit, open: (String) -> Unit) {
     val actionBusy by viewModel.actionBusy.collectAsState()
+    val storedDraft by viewModel.backfillDraft.collectAsState()
+    LaunchedEffect(Unit) { viewModel.ensureBackfillDraft() }
     val today = contractToday()
-    var date by rememberSaveable { mutableStateOf(today.minusDays(1).toString()) }
+    val draft = storedDraft ?: run {
+        val startDate = state.diaryStartDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val activeDates = state.activeNights.map { it.data.wakeDate }.toSet()
+        val fallbackDate = defaultBackfillDate(today, startDate, activeDates)
+        BackfillDraft(date = fallbackDate.toString(), data = NightData.empty(fallbackDate, 1))
+    }
+    val date = draft.date
     val day = LocalDate.parse(date)
-    var data by remember { mutableStateOf(NightData.empty(day, 1)) }
+    val data = draft.data
     val activeExisting = state.night(date)?.takeIf { it.deletedAtMs == null }
     val earlier = state.diaryStartDate?.let { date < it } == true
-    var confirm by remember { mutableStateOf(false) }
+    var confirmEarlier by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    var pendingOpenDate by remember { mutableStateOf<String?>(null) }
+
     fun save() = viewModel.backfill(day, data, earlier, close)
-    BackHandler(onBack = close)
-    ScreenSurface {
+    fun requestClose() {
+        if (draft.isDirty) {
+            pendingOpenDate = null
+            confirmDiscard = true
+        } else {
+            viewModel.clearBackfillDraft()
+            close()
+        }
+    }
+    fun requestOpenExisting(targetDate: String) {
+        if (draft.isDirty) {
+            pendingOpenDate = targetDate
+            confirmDiscard = true
+        } else {
+            viewModel.clearBackfillDraft()
+            close()
+            open(targetDate)
+        }
+    }
+
+    BackHandler(onBack = ::requestClose)
+    ScreenSurface(includeBottomInset = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = close, enabled = !actionBusy) { Text("‹ 取消") }
+            TextButton(onClick = ::requestClose, enabled = !actionBusy) { Text("‹ 取消") }
             Text("补记一晚", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Button(
-                onClick = { if (earlier) confirm = true else save() },
+                onClick = { if (earlier) confirmEarlier = true else save() },
                 enabled = !actionBusy && activeExisting == null && day <= today,
             ) {
                 Text("保存")
             }
         }
         ValidatedDateField("醒来日期", date) {
-            date = it
-            data = data.copy(wakeDate = it).forPreviousDay(LocalDate.parse(it).minusDays(1))
+            viewModel.updateBackfillDate(it)
         }
         when {
-            day > today -> Text("请选择今天或以前的日期。")
-            activeExisting != null -> TextButton(onClick = { close(); open(date) }) { Text("这一天已记录，打开修改  ›") }
+            day > today -> Text("请选择今天或以前的日期。", color = MaterialTheme.colorScheme.error)
+            activeExisting != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { requestOpenExisting(date) }) { Text("这一天已记录，打开修改  ›") }
+                Text(
+                    "点开后可直接编辑这一晚的记录，也可以在上方改选其他未记录的日期。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             else -> {
-                EditTimes(data) { data = it }
-                AnswerEditor(data) { data = it }
+                EditTimes(data) { viewModel.updateBackfillData(it) }
+                AnswerEditor(data, edit = { viewModel.updateBackfillData(it) })
                 Button(
-                    onClick = { if (earlier) confirm = true else save() },
+                    onClick = { if (earlier) confirmEarlier = true else save() },
                     enabled = !actionBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -229,11 +269,31 @@ fun BackfillScreen(viewModel: DiaryViewModel, state: DiaryUiState, close: () -> 
             }
         }
     }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
+    if (confirmEarlier) AlertDialog(
+        onDismissRequest = { confirmEarlier = false },
         title = { Text("把日记起始日提前到 $date？") },
         text = { Text("这会重新计算后续记录的天数编号，保留原来的时间和答案。") },
-        confirmButton = { TextButton(onClick = { confirm = false; save() }) { Text("提前并保存") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
+        confirmButton = { TextButton(onClick = { confirmEarlier = false; save() }) { Text("提前并保存") } },
+        dismissButton = { TextButton(onClick = { confirmEarlier = false }) { Text("取消") } },
+    )
+    if (confirmDiscard) AlertDialog(
+        onDismissRequest = { confirmDiscard = false; pendingOpenDate = null },
+        title = { Text("放弃本次补记？") },
+        text = { Text("已填写的时间和感受不会保存。") },
+        confirmButton = {
+            TextButton(onClick = {
+                val target = pendingOpenDate
+                confirmDiscard = false
+                pendingOpenDate = null
+                viewModel.clearBackfillDraft()
+                close()
+                if (target != null) open(target)
+            }) {
+                Text("放弃", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirmDiscard = false; pendingOpenDate = null }) { Text("继续填写") }
+        },
     )
 }

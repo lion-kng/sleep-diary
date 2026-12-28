@@ -1,5 +1,7 @@
 package com.sleepdiary.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -28,6 +30,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -47,9 +52,14 @@ import com.sleepdiary.app.domain.NightGroup
 import com.sleepdiary.app.domain.NightData
 
 @Composable
-fun ScreenSurface(content: @Composable () -> Unit) {
+fun ScreenSurface(includeBottomInset: Boolean = true, content: @Composable () -> Unit) {
+    val sides = if (includeBottomInset) {
+        WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+    } else {
+        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
+        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(sides)), contentAlignment = Alignment.TopCenter) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -128,12 +138,13 @@ fun trinaryLabel(value: String): String = when (value) {
 }
 
 @Composable
-fun HistoryScreen(state: DiaryUiState, viewModel: DiaryViewModel, onOpen: (String) -> Unit, onResetStart: () -> Unit) {
-    var adding by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    if (adding) {
-        BackfillScreen(viewModel, state, { adding = false }, onOpen)
-        return
-    }
+fun HistoryScreen(
+    state: DiaryUiState,
+    viewModel: DiaryViewModel,
+    onOpen: (String) -> Unit,
+    onAddBackfill: () -> Unit,
+    onResetStart: () -> Unit,
+) {
     val nights = remember(state.nights) { state.activeNights.sortedByDescending { it.data.wakeDate } }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         LazyColumn(
@@ -146,7 +157,7 @@ fun HistoryScreen(state: DiaryUiState, viewModel: DiaryViewModel, onOpen: (Strin
                     Column(Modifier.weight(1f)) {
                         SectionTitle("睡眠记录  ·  ${nights.size} 晚", "按醒来日期排列，点开修改")
                     }
-                    TextButton(onClick = { adding = true }) { Text("＋ 补记") }
+                    TextButton(onClick = onAddBackfill) { Text("＋ 补记") }
                 }
             }
             if (nights.isEmpty()) item {
@@ -169,25 +180,53 @@ fun HistoryScreen(state: DiaryUiState, viewModel: DiaryViewModel, onOpen: (Strin
 
 @Composable
 fun NightDetailScreen(viewModel: DiaryViewModel, night: NightEntity?, wakeDate: String, onBack: () -> Unit) {
-    ScreenSurface {
+    val saveStatuses by viewModel.nightSaveStatuses.collectAsState()
+    val saveStatus = saveStatuses[wakeDate] ?: NightSaveStatus.Idle
+    fun leave() {
+        viewModel.flushNightEdit(wakeDate)
+        onBack()
+    }
+    BackHandler(onBack = ::leave)
+    DisposableEffect(wakeDate) {
+        onDispose { viewModel.flushNightEdit(wakeDate) }
+    }
+    ScreenSurface(includeBottomInset = true) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ 返回") }
+            TextButton(onClick = ::leave) { Text("‹ 返回") }
             Text(wakeDate, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("自动保存", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            when (saveStatus) {
+                NightSaveStatus.Idle -> Text("自动保存", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                NightSaveStatus.Saving -> Text("保存中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                NightSaveStatus.Saved -> Text("已保存", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                is NightSaveStatus.Error -> Text(
+                    "保存失败 · 重试",
+                    modifier = Modifier.clickable { viewModel.retryNightSave(wakeDate) }.padding(horizontal = 4.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        if (saveStatus is NightSaveStatus.Error) {
+            Text(saveStatus.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         if (night == null || night.deletedAtMs != null) {
             Text("这条记录已删除或不存在。")
         } else {
             val data = night.data
-            fun update(edit: (NightData) -> NightData) = viewModel.editNight(wakeDate, edit)
+            fun update(edit: (NightData) -> NightData) = viewModel.editNight(wakeDate, debounce = false, transform = edit)
+            fun updateDebounced(edit: (NightData) -> NightData) = viewModel.editNight(wakeDate, debounce = true, transform = edit)
             fun edit(value: NightData) = update { value }
-            EditTimes(data, ::edit)
-            AnswerEditor(data, ::edit)
-            ExpandCard("高级记录 · 旧版字段") {
-                ValidatedNumberField("原先估计的入睡用时（分钟）", data.sleepLatencyMin) { n -> update { it.copy(sleepLatencyMin = n) } }
-                ValidatedNumberField("原先估计的夜间清醒（分钟）", data.nightAwakeMin) { n -> update { it.copy(nightAwakeMin = n) } }
-                NightEditor(data, ::edit)
-                ExpandCard("旧版统计") { RecordFacts(night) }
+            fun editDebounced(value: NightData) = updateDebounced { value }
+            CompositionLocalProvider(LocalFlushEdits provides { viewModel.flushNightEdit(wakeDate) }) {
+                EditTimes(data, ::edit)
+                AnswerEditor(data, ::edit, ::editDebounced)
+                ExpandCard("高级记录 · 旧版字段") {
+                    ValidatedNumberField("原先估计的入睡用时（分钟）", data.sleepLatencyMin) { n -> updateDebounced { it.copy(sleepLatencyMin = n) } }
+                    ValidatedNumberField("原先估计的夜间清醒（分钟）", data.nightAwakeMin) { n -> updateDebounced { it.copy(nightAwakeMin = n) } }
+                    NightEditor(data, ::edit, ::editDebounced)
+                    ExpandCard("旧版统计") { RecordFacts(night) }
+                }
             }
             TextButton(onClick = { viewModel.askDelete(wakeDate) }, modifier = Modifier.fillMaxWidth()) {
                 Text("删除这条记录", color = MaterialTheme.colorScheme.error)

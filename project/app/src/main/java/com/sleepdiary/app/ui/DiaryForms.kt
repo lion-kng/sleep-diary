@@ -7,7 +7,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sleepdiary.app.domain.Experience
 import com.sleepdiary.app.domain.NightData
+import com.sleepdiary.app.domain.ValidationIssue
 
 val PHASE_OPTIONS: List<Pair<String?, String>> = listOf(
     null to "未定", "baseline" to "基线", "trial02" to "试行02",
@@ -30,6 +32,8 @@ val KNEE_OPTIONS: List<Pair<String?, String>> = listOf(null to "未填", "none" 
 val LAST_NIGHT_OPTIONS: List<Pair<String?, String>> = listOf(null to "未填", "as_usual" to "照常", "done" to "做了", "skipped" to "跳过")
 
 val FIELD_LABELS: Map<String, String> = mapOf(
+    "wake_date" to "醒来日期",
+    "prior_wake_date" to "白天困倦日期",
     "bedtime_sleepiness" to "睡前困意", "mental_activity" to "睡前思绪", "bedtime_reason" to "睡觉时间原因",
     "prior_day_sleepiness" to "白天困倦", "sleep_quality" to "睡眠质量", "rested" to "醒来恢复感",
     "sleep_difficulties" to "睡眠困难", "special_tags" to "特殊情况",
@@ -74,6 +78,62 @@ fun wantMoreLabel(value: String?): String = WANT_MORE_OPTIONS.firstOrNull { it.f
 fun kneeLabel(value: String?): String = KNEE_OPTIONS.firstOrNull { it.first == value }?.second ?: "未填"
 fun lastNightLabel(value: String?): String = LAST_NIGHT_OPTIONS.firstOrNull { it.first == value }?.second ?: "未填"
 
+private val RESTLESS_LABELS: Map<String, String> = mapOf(
+    "pre_sleep" to "入睡前",
+    "night_wanted_sleep" to "夜里仍想睡",
+    "none" to "无",
+    "unclear" to "不清楚",
+)
+
+private val SINGLE_ENUM_LABELS: Map<String, Map<String, String>> = mapOf(
+    "phase" to PHASE_OPTIONS.mapNotNull { (k, v) -> k?.let { it to v } }.toMap(),
+    "morning_requirement" to MORNING_OPTIONS.mapNotNull { (k, v) -> k?.let { it to v } }.toMap(),
+    "postpone_reason" to POSTPONE_OPTIONS.mapNotNull { (k, v) -> k?.let { it to v } }.toMap(),
+    "final_wake_reason" to FINAL_WAKE_REASON_OPTIONS.mapNotNull { (k, v) -> k?.let { it to v } }.toMap(),
+    "want_sleep_more" to WANT_MORE_OPTIONS.mapNotNull { (k, v) -> k?.let { it to v } }.toMap(),
+    "knee_pain" to KNEE_OPTIONS.mapNotNull { (k, v) -> k?.let { it to v } }.toMap(),
+    "last_night_status" to LAST_NIGHT_OPTIONS.mapNotNull { (k, v) -> k?.let { it to v } }.toMap(),
+    "bedtime_sleepiness" to Experience.bedtimeSleepiness,
+    "mental_activity" to Experience.mentalActivity,
+    "bedtime_reason" to Experience.bedtimeReason,
+    "prior_day_sleepiness" to Experience.priorDaySleepiness,
+    "sleep_quality" to Experience.sleepQuality,
+    "rested" to Experience.rested,
+    "case_a" to mapOf("yes" to "是", "no" to "否", "unknown" to "未知"),
+    "case_b" to mapOf("yes" to "是", "no" to "否", "unknown" to "未知"),
+)
+
+private val MULTI_ENUM_LABELS: Map<String, Map<String, String>> = mapOf(
+    "sleep_difficulties" to Experience.sleepDifficulties,
+    "special_tags" to Experience.specialTags,
+    "restless" to RESTLESS_LABELS,
+)
+
+private val MINUTE_FIELDS = setOf("sleep_latency_min", "night_awake_min", "morning_resleep_min")
+
+internal fun formatFieldDisplay(field: String, raw: String): String {
+    if (raw.isBlank() || raw == "未填") return "未填"
+    val multiMap = MULTI_ENUM_LABELS[field]
+    if (multiMap != null) {
+        return raw.split(';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("、") { token -> multiMap[token] ?: token }
+            .ifEmpty { "未填" }
+    }
+    val singleMap = SINGLE_ENUM_LABELS[field]
+    if (singleMap != null) {
+        return singleMap[raw] ?: raw
+    }
+    if (field == "first_sleepy_time" && raw == "unclear") return "不清楚"
+    if (field in MINUTE_FIELDS && raw.toIntOrNull() != null) return "$raw 分钟"
+    if (field == "sleepiness_0_10" && raw.toIntOrNull() != null) return "$raw 分"
+    return raw
+}
+
+internal fun formatValidationIssues(issues: List<ValidationIssue>): String =
+    issues.map { FIELD_LABELS[it.path] ?: it.path }.distinct().joinToString("；")
+
 /** A-section for NightDraft before a session exists. Saves only to draft, never formal wake_date. */
 @Composable
 fun DraftForm(form: DraftForm, onChange: (DraftForm) -> Unit) {
@@ -111,7 +171,7 @@ fun FieldLabel(text: String) {
 }
 
 @Composable
-fun NightEditor(data: NightData, editable: (NightData) -> Unit) {
+fun NightEditor(data: NightData, editable: (NightData) -> Unit, onTextEdit: (NightData) -> Unit = editable) {
     ExpandCard("睡前计划") {
         FieldLabel("阶段")
         ChoiceChips(PHASE_OPTIONS, data.phase) { editable(data.copy(phase = it)) }
@@ -143,7 +203,7 @@ fun NightEditor(data: NightData, editable: (NightData) -> Unit) {
             DiaryTextField(
                 label = if (data.postponeReason == "busy_but_sleepy") "被哪件可挪的事拖住" else "其他推迟原因",
                 value = data.postponeDetail,
-                onChange = { editable(data.copy(postponeDetail = it)) },
+                onChange = { onTextEdit(data.copy(postponeDetail = it)) },
             )
         }
         ValidatedTimeField("停工时间（停下手头的事）", data.workStopTime) { editable(data.copy(workStopTime = it)) }
@@ -155,7 +215,7 @@ fun NightEditor(data: NightData, editable: (NightData) -> Unit) {
         FieldLabel("醒来原因")
         ChoiceChips(FINAL_WAKE_REASON_OPTIONS, data.finalWakeReason) { editable(data.copy(finalWakeReason = it)) }
         if (data.finalWakeReason == "other") {
-            DiaryTextField("其他末醒原因说明", data.finalWakeReasonOther) { editable(data.copy(finalWakeReasonOther = it)) }
+            DiaryTextField("其他末醒原因说明", data.finalWakeReasonOther) { onTextEdit(data.copy(finalWakeReasonOther = it)) }
         }
         FieldLabel("醒来时还想睡吗")
         ChoiceChips(WANT_MORE_OPTIONS, data.wantSleepMore) { editable(data.copy(wantSleepMore = it)) }
@@ -163,7 +223,7 @@ fun NightEditor(data: NightData, editable: (NightData) -> Unit) {
         ValidatedNumberField(
             label = "上午再睡（分钟）",
             value = data.morningResleepMin,
-            onChange = { editable(data.copy(morningResleepMin = it)) },
+            onChange = { onTextEdit(data.copy(morningResleepMin = it)) },
             helper = "主睡结束后再次睡着的分钟；确定没有再睡填 0。另列，不改末醒",
         )
     }
@@ -175,7 +235,7 @@ fun NightEditor(data: NightData, editable: (NightData) -> Unit) {
             value = data.notes,
             singleLine = false,
             minLines = 2,
-            onChange = { editable(data.copy(notes = it)) },
+            onChange = { onTextEdit(data.copy(notes = it)) },
         )
     }
     ExpandCard("午后补记") {
@@ -185,11 +245,11 @@ fun NightEditor(data: NightData, editable: (NightData) -> Unit) {
         }
         FieldLabel("膝痛")
         ChoiceChips(KNEE_OPTIONS, data.kneePain) { editable(data.copy(kneePain = it)) }
-        DiaryTextField("用药变化或不适（没有变化可留空）", data.medChange) { editable(data.copy(medChange = it)) }
+        DiaryTextField("用药变化或不适（没有变化可留空）", data.medChange) { onTextEdit(data.copy(medChange = it)) }
         FieldLabel("昨晚执行情况")
         ChoiceChips(LAST_NIGHT_OPTIONS, data.lastNightStatus) { editable(data.copy(lastNightStatus = it)) }
         if (data.lastNightStatus == "done" || data.lastNightStatus == "skipped") {
-            DiaryTextField("做了哪个试行／跳过原因", data.lastNightDetail) { editable(data.copy(lastNightDetail = it)) }
+            DiaryTextField("做了哪个试行／跳过原因", data.lastNightDetail) { onTextEdit(data.copy(lastNightDetail = it)) }
         }
     }
 }

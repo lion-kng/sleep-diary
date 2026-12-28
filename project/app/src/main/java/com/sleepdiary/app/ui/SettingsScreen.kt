@@ -56,7 +56,7 @@ fun SettingsScreen(viewModel: DiaryViewModel, state: DiaryUiState, onBackup: () 
         runCatching { context.startActivity(intent) }.onFailure { openAppDetails() }
     }
 
-    ScreenSurface {
+    ScreenSurface(includeBottomInset = false) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("设置与提醒", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             TextButton(onClick = onBackup) { Text("导出与备份  ›") }
